@@ -2,7 +2,7 @@ package main
 
 import (
 	"bufio"
-	"dlq-g33/grep" // import your shared package
+	"dlq-g33/grep" // import shared package
 	"fmt"
 	"net"
 	"net/rpc"
@@ -36,7 +36,7 @@ func (s *GrepService) Run(req *grep.Request, res *grep.Response) error {
 		if code == 1 {
 			// No matches
 			res.Output = ""
-			res.Error = ""
+			res.Error = "no matches found"
 			return nil
 		} else if code == 2 {
 			// Invalid grep command
@@ -50,6 +50,8 @@ func (s *GrepService) Run(req *grep.Request, res *grep.Response) error {
 		res.Error = err.Error()
 		return nil
 	}
+
+	// ------- Process grep output --------
 
 	// Add [machine.X.log] before every line
 	outputStr := string(output)
@@ -95,6 +97,7 @@ func getMachineIndex() int {
 func startServer(port int) {
 	_ = rpc.Register(new(GrepService))
 
+	// This server runs on the localhost, hence we only pass ":port"
 	address := fmt.Sprintf(":%d", port)
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
@@ -185,14 +188,16 @@ func writeOutputToNewFile(output string) error {
 
 // -------- MAIN --------
 func main() {
-	// Start server on this machine
+	// Specify the port for the RPC server
 	port := 9000
+
+	// Start the RPC server in a separate goroutine that serves grep requests to other peer machines
 	startServer(port)
 
 	totalMachines := 3
 	localIndex := getMachineIndex()
 
-	// Build peers slice dynamically
+	// Build peers array dynamically
 	peers := []string{}
 	for i := 1; i <= totalMachines; i++ {
 		peers = append(peers, fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port))
@@ -215,6 +220,7 @@ func main() {
 		// Send command to peers
 		results := make(chan string, len(peers))
 		for _, peer := range peers {
+			// Send grep request to all peers (including itself)
 			go sendRequest(peer, cmd, results)
 		}
 
