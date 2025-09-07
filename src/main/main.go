@@ -193,7 +193,7 @@ func main() {
 	peers := [10]string{}
 
 	// Peers
-	for i := 1; i < 10; i++ {
+	for i := 1; i <= 3; i++ {
 		peers[i-1] = fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port)
 	}
 
