@@ -190,14 +190,16 @@ func main() {
 	port := 9000
 	startServer(port)
 
-	peers := [10]string{}
+	totalMachines := 10 // change this easily to 3, 5, 10, etc.
+	localIndex := getMachineIndex()
 
-	// Peers
-	for i := 1; i <= 3; i++ {
-		peers[i-1] = fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port)
+	// Build peers slice dynamically
+	peers := []string{}
+	for i := 1; i <= totalMachines; i++ {
+		peers = append(peers, fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port))
 	}
 
-	fmt.Printf("Machine %d listening on port %d, peers: %v\n", getMachineIndex(), port, peers)
+	fmt.Printf("Machine %d listening on port %d, peers: %v\n", localIndex, port, peers)
 
 	// ---------------- REPL loop ----------------
 	reader := bufio.NewScanner(os.Stdin)
