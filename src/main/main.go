@@ -167,6 +167,9 @@ func writeOutputToNewFile(output string) error {
 	timestamp := time.Now().Format("20060102_150405") // YYYYMMDD_HHMMSS
 
 	// Ensure output directory exists
+	cwd, _ := os.Getwd()
+	fmt.Println("Current working directory:", cwd)
+
 	outputDir := "../output"
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
