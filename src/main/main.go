@@ -190,7 +190,7 @@ func main() {
 	port := 9000
 	startServer(port)
 
-	totalMachines := 10 // change this easily to 3, 5, 10, etc.
+	totalMachines := 3
 	localIndex := getMachineIndex()
 
 	// Build peers slice dynamically
