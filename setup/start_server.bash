@@ -53,24 +53,33 @@ else
 fi
 
 # ---------------------------
-# 3. Start tmux session and run Go program
+# 3. Start fresh tmux session and run Go program (shared for all users)
 # ---------------------------
-TMUX_SESSION="cs-425"
+tmux kill-server
+
+TMUX_SESSION="cs-425-shared"
 SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
+TMUX_SOCKET="/tmp/tmux-cs-425.sock"
 
-# Start a new tmux session or attach if it exists
-tmux has-session -t $TMUX_SESSION 2>/dev/null
+# Ensure the shared socket directory exists
+sudo mkdir -p /tmp
+sudo chmod 1777 /tmp  # sticky bit, anyone can write but only owner can delete
 
-if [ $? != 0 ]; then
-    echo "Creating new tmux session: $TMUX_SESSION"
-    tmux new-session -d -s $TMUX_SESSION
-else
-    echo "Attaching to existing tmux session: $TMUX_SESSION"
+# Kill any existing session with this name
+if tmux -S $TMUX_SOCKET has-session -t $TMUX_SESSION 2>/dev/null; then
+    echo "Killing existing tmux session: $TMUX_SESSION"
+    tmux -S $TMUX_SOCKET kill-session -t $TMUX_SESSION
 fi
 
+# Create a new session
+echo "Creating new tmux session: $TMUX_SESSION"
+tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION
+
 # Send commands to tmux session
-tmux send-keys -t $TMUX_SESSION "cd $SRC_DIR" C-m
-tmux send-keys -t $TMUX_SESSION "go run main.go" C-m
+tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "cd $SRC_DIR" C-m
+tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "go run main.go" C-m
 
 echo "Tmux session '$TMUX_SESSION' is running 'go run main.go' in $SRC_DIR"
-echo "You can attach to it using: tmux attach-session -t $TMUX_SESSION"
+echo "Attach to it using: tmux -S $TMUX_SOCKET attach-session -t $TMUX_SESSION"
+
+
