@@ -170,9 +170,6 @@ func writeOutputToNewFile(output string) error {
 	cwd, _ := os.Getwd()
 	fmt.Println("Current working directory:", cwd)
 
-	cwd, _ = os.Getwd()
-	fmt.Println("Current working directory:", cwd)
-
 	outputDir := "../output"
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
