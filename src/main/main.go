@@ -23,26 +23,25 @@ func (s *GrepService) Run(req *grep.Request, res *grep.Response) error {
 	// Compute log file name for this machine
 	logFileName := fmt.Sprintf("../logs/machine.%d.log", machineIndex)
 
-	// Parse the command
-	parts := strings.Fields(req.Command)
-	if len(parts) == 0 || parts[0] != "grep" {
-		res.Error = "only grep commands allowed"
-		return nil
-	}
+	// Build full command: append log file at the end
+	fullCmd := fmt.Sprintf("%s %s", req.Command, logFileName)
 
-	// Always append the correct log file for THIS machine
-	// Example: client sends "grep ERROR"
-	// Server executes: grep ERROR machine.X.log
-	parts = append(parts, logFileName)
-
-	cmd := exec.Command(parts[0], parts[1:]...)
+	// Use shell to run the command so all flags, quotes, etc. work
+	cmd := exec.Command("sh", "-c", fullCmd)
 	output, err := cmd.CombinedOutput()
 
-	// If exit status is 1, grep found no matches → send nothing
+	// Handle exit codes
 	if exitErr, ok := err.(*exec.ExitError); ok {
-		if exitErr.ExitCode() == 1 {
-			res.Output = "" // nothing to send back
-			res.Error = ""  // no error
+		code := exitErr.ExitCode()
+		if code == 1 {
+			// No matches
+			res.Output = ""
+			res.Error = ""
+			return nil
+		} else if code == 2 {
+			// Invalid grep command
+			res.Output = ""
+			res.Error = "grep command failed: invalid syntax or usage"
 			return nil
 		}
 	}
