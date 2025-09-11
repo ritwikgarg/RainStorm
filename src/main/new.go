@@ -158,28 +158,23 @@ func sendRequest(peer string, cmd string, results chan<- string) {
 		}
 
 		results <- strings.Join(lines, "\n") // send ONE message per peer
+	} else {
+		results <- "" // no output to send back
 	}
-	//else {
-	//	results <- "" // no output to send back
-	//}
-
-	if output != "" {
-		// Save this peer’s output into its own file
-		if err := writePeerOutputToFile(peer, output); err != nil {
-			results <- fmt.Sprintf("[%s] failed to write file: %v", peer, err)
-		}
-	}
-
-	results <- output
 }
 
-func writePeerOutputToFile(peer string, output string) error {
-	// Sanitize peer string for filename
-	safePeer := strings.ReplaceAll(peer, ":", "_")
-	safePeer = strings.ReplaceAll(safePeer, ".", "_")
+func writeOutputToNewFile(output string) error {
+	// Get hostname
+	hostname, err := os.Hostname()
+	if err != nil {
+		hostname = "unknown"
+	}
+
+	// Sanitize hostname for filename
+	hostname = strings.ReplaceAll(hostname, ".", "_")
 
 	// Timestamp for filename
-	timestamp := time.Now().Format("20060102_150405")
+	timestamp := time.Now().Format("20060102_150405") // YYYYMMDD_HHMMSS
 
 	// Ensure output directory exists
 	outputDir := "../output"
@@ -187,46 +182,19 @@ func writePeerOutputToFile(peer string, output string) error {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// Build filename per peer
-	filename := fmt.Sprintf("%s/grep_%s_%s.log", outputDir, safePeer, timestamp)
+	// Build filename
+	filename := fmt.Sprintf("%s/grep_%s_%s.log", outputDir, hostname, timestamp)
 
-	// Write file
-	return os.WriteFile(filename, []byte(output), 0644)
+	// Create and write to file
+	file, err := os.Create(filename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	_, err = file.WriteString(output)
+	return err
 }
-
-//
-//func writeOutputToNewFile(output string) error {
-//	// Get hostname
-//	hostname, err := os.Hostname()
-//	if err != nil {
-//		hostname = "unknown"
-//	}
-//
-//	// Sanitize hostname for filename
-//	hostname = strings.ReplaceAll(hostname, ".", "_")
-//
-//	// Timestamp for filename
-//	timestamp := time.Now().Format("20060102_150405") // YYYYMMDD_HHMMSS
-//
-//	// Ensure output directory exists
-//	outputDir := "../output"
-//	if err := os.MkdirAll(outputDir, 0755); err != nil {
-//		return fmt.Errorf("failed to create output directory: %w", err)
-//	}
-//
-//	// Build filename
-//	filename := fmt.Sprintf("%s/grep_%s_%s.log", outputDir, hostname, timestamp)
-//
-//	// Create and write to file
-//	file, err := os.Create(filename)
-//	if err != nil {
-//		return err
-//	}
-//	defer file.Close()
-//
-//	_, err = file.WriteString(output)
-//	return err
-//}
 
 // -------- MAIN --------
 func main() {
@@ -267,20 +235,20 @@ func main() {
 		}
 
 		// Collect responses
-		//var allOutput strings.Builder
+		var allOutput strings.Builder
 		for i := 0; i < len(peers); i++ {
 			r := <-results
 			if r != "" {
-				//allOutput.WriteString(r + "\n")
+				allOutput.WriteString(r + "\n")
 				fmt.Println(r) // print to console as well
 			}
 		}
 
-		// Write all peer outputs to a timestamped log file
-		//if allOutput.Len() > 0 {
-		//	if err := writeOutputToNewFile(allOutput.String()); err != nil {
-		//		fmt.Println("Failed to write log:", err)
-		//	}
-		//}
+		//Write all peer outputs to a timestamped log file
+		if allOutput.Len() > 0 {
+			if err := writeOutputToNewFile(allOutput.String()); err != nil {
+				fmt.Println("Failed to write log:", err)
+			}
+		}
 	}
 }
