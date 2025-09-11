@@ -68,18 +68,18 @@ sudo chmod 1777 /tmp  # sticky bit, anyone can write but only owner can delete
 # Kill any existing session with this name
 if tmux -S $TMUX_SOCKET has-session -t $TMUX_SESSION 2>/dev/null; then
     echo "Killing existing tmux session: $TMUX_SESSION"
-    tmux -S $TMUX_SOCKET kill-session -t $TMUX_SESSION
+    sudo tmux -S $TMUX_SOCKET kill-session -t $TMUX_SESSION
 fi
 
 # Create a new session
 echo "Creating new tmux session: $TMUX_SESSION"
-tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION
+sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION
 
 # Send commands to tmux session
-tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "cd $SRC_DIR" C-m
-tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "go run main.go" C-m
+sudo tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "cd $SRC_DIR" C-m
+sudo tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "go run new.go" C-m
 
-echo "Tmux session '$TMUX_SESSION' is running 'go run main.go' in $SRC_DIR"
+echo "Tmux session '$TMUX_SESSION' is running 'go run new.go' in $SRC_DIR"
 echo "Attach to it using: tmux -S $TMUX_SOCKET attach-session -t $TMUX_SESSION"
 
 
