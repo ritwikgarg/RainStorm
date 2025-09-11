@@ -194,7 +194,7 @@ func main() {
 	// Start the RPC server in a separate goroutine that serves grep requests to other peer machines
 	startServer(port)
 
-	totalMachines := 3
+	totalMachines := 10
 	localIndex := getMachineIndex()
 
 	// Build peers array dynamically
