@@ -2,8 +2,6 @@ package main
 
 import (
 	"bufio"
-	"dlq-g33/grep"
-
 	//"dlq-g33/grep" // import shared package
 	"fmt"
 	"net"
@@ -138,8 +136,8 @@ func sendRequest(peer string, cmd string, results chan<- string) {
 	}
 	defer client.Close()
 
-	req := grep.Request{Command: cmd}
-	var res grep.Response
+	req := Request{Command: cmd}
+	var res Response
 	callErr := client.Call("GrepService.Run", &req, &res)
 	if callErr != nil {
 		results <- fmt.Sprintf("[%s] call error: %v", peer, callErr)
