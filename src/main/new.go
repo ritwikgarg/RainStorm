@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"time"
+
 	//"dlq-g33/grep" // import shared package
 	"fmt"
 	"net"
@@ -10,7 +12,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type Request struct {
@@ -162,27 +163,52 @@ func sendRequest(peer string, cmd string, results chan<- string) {
 	}
 }
 
-func writeOutputToNewFile(output string) error {
-	// Get hostname
-	hostname, err := os.Hostname()
-	if err != nil {
-		hostname = "unknown"
-	}
+// func writeOutputToNewFile(output string) error {
+// 	// Get hostname
+// 	hostname, err := os.Hostname()
+// 	if err != nil {
+// 		hostname = "unknown"
+// 	}
 
-	// Sanitize hostname for filename
-	hostname = strings.ReplaceAll(hostname, ".", "_")
+// 	// Sanitize hostname for filename
+// 	hostname = strings.ReplaceAll(hostname, ".", "_")
 
-	// Timestamp for filename
-	timestamp := time.Now().Format("20060102_150405") // YYYYMMDD_HHMMSS
+// 	// Timestamp for filename
+// 	timestamp := time.Now().Format("20060102_150405") // YYYYMMDD_HHMMSS
 
-	// Ensure output directory exists
-	outputDir := "../output"
+// 	// Ensure output directory exists
+// 	outputDir := "../output"
+// 	if err := os.MkdirAll(outputDir, 0755); err != nil {
+// 		return fmt.Errorf("failed to create output directory: %w", err)
+// 	}
+
+// 	// Build filename
+// 	filename := fmt.Sprintf("%s/grep_%s_%s.log", outputDir, hostname, timestamp)
+
+// 	// Create and write to file
+// 	file, err := os.Create(filename)
+// 	if err != nil {
+// 		return err
+// 	}
+// 	defer file.Close()
+
+// 	_, err = file.WriteString(output)
+// 	return err
+// }
+
+func writeOutputToNewFile(output, peerName, timestamp string) error {
+	// Sanitize peer name for filename
+	safePeerName := strings.ReplaceAll(peerName, ":", "_")
+	safePeerName = strings.ReplaceAll(safePeerName, ".", "_")
+
+	// Ensure output directory for this run exists
+	outputDir := fmt.Sprintf("../output/%s", timestamp)
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
 	// Build filename
-	filename := fmt.Sprintf("%s/grep_%s_%s.log", outputDir, hostname, timestamp)
+	filename := fmt.Sprintf("%s/%s.log", outputDir, safePeerName)
 
 	// Create and write to file
 	file, err := os.Create(filename)
@@ -233,21 +259,36 @@ func main() {
 			go sendRequest(peer, cmd, results)
 		}
 
+		// // Collect responses
+		// var allOutput strings.Builder
+		// for i := 0; i < len(peers); i++ {
+		// 	r := <-results
+		// 	if r != "" {
+		// 		allOutput.WriteString(r + "\n")
+		// 		fmt.Println(r) // print to console as well
+		// 	}
+		// }
+
+		// if allOutput.Len() > 0 {
+		// 	if err := writeOutputToNewFile(allOutput.String()); err != nil {
+		// 		fmt.Println("Failed to write log:", err)
+		// 	}
+		// }
+
+		//Write all peer outputs to a timestamped log file
+		runTimestamp := time.Now().Format("20060102_150405")
+
 		// Collect responses
-		var allOutput strings.Builder
 		for i := 0; i < len(peers); i++ {
 			r := <-results
+			peer := peers[i] // corresponding peer name
 			if r != "" {
-				allOutput.WriteString(r + "\n")
-				fmt.Println(r) // print to console as well
+				fmt.Printf("[%s]\n%s\n", peer, r) // print peer name + result
+				if err := writeOutputToNewFile(r, peer, runTimestamp); err != nil {
+					fmt.Println("Failed to write log:", err)
+				}
 			}
 		}
 
-		//Write all peer outputs to a timestamped log file
-		if allOutput.Len() > 0 {
-			if err := writeOutputToNewFile(allOutput.String()); err != nil {
-				fmt.Println("Failed to write log:", err)
-			}
-		}
 	}
 }
