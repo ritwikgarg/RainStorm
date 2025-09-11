@@ -221,6 +221,8 @@ func main() {
 		}
 		results := make(chan result, len(peers))
 
+		start := time.Now()
+
 		for _, peer := range peers {
 			go func(peer string) {
 				// sendRequest should now return (output string, count int)
@@ -228,6 +230,8 @@ func main() {
 				results <- result{peer: peer, output: out, count: count}
 			}(peer)
 		}
+
+		elapsed := time.Since(start)
 
 		// Create timestamped folder for this command
 		runTimestamp := time.Now().Format("20060102_150405")
@@ -250,5 +254,6 @@ func main() {
 		}
 
 		fmt.Printf("TOTAL MATCHES ACROSS ALL PEERS: %d\n", totalCount)
+		fmt.Printf("QUERY EXECUTION TIME: %v\n", elapsed)
 	}
 }
