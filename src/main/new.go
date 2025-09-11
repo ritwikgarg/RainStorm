@@ -254,6 +254,6 @@ func main() {
 		}
 
 		fmt.Printf("TOTAL MATCHES ACROSS ALL PEERS: %d\n", totalCount)
-		fmt.Printf("QUERY EXECUTION TIME: %v\n", elapsed)
+		fmt.Printf("QUERY EXECUTION TIME: %v\n", elapsed.Milliseconds())
 	}
 }
