@@ -236,7 +236,7 @@ func main() {
 		totalCount := 0
 		for i := 0; i < len(peers); i++ {
 			res := <-results
-			if res.count > 0 {
+			if res.count >= 0 {
 				// Print only the count to terminal
 				fmt.Printf("[%s] Matches: %d\n", res.peer, res.count)
 
