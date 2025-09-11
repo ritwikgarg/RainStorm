@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
-	"dlq-g33/grep" // import shared package
+	"dlq-g33/grep"
+
+	//"dlq-g33/grep" // import shared package
 	"fmt"
 	"net"
 	"net/rpc"
@@ -13,10 +15,19 @@ import (
 	"time"
 )
 
+type Request struct {
+	Command string // e.g. "grep main server.go"
+}
+
+type Response struct {
+	Output string // stdout or stderr of grep
+	Error  string // error message if grep fails
+}
+
 // -------- RPC SERVER --------
 type GrepService struct{}
 
-func (s *GrepService) Run(req *grep.Request, res *grep.Response) error {
+func (s *GrepService) Run(req *Request, res *Response) error {
 	// Get local machine index
 	machineIndex := getMachineIndex()
 
