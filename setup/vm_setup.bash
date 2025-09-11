@@ -16,7 +16,7 @@ servers=(
 "ritwikg3@fa25-cs425-3304.cs.illinois.edu"
 "ritwikg3@fa25-cs425-3305.cs.illinois.edu"
 "ritwikg3@fa25-cs425-3306.cs.illinois.edu"
-# "ritwikg3@fa25-cs425-3307.cs.illinois.edu"
+"ritwikg3@fa25-cs425-3307.cs.illinois.edu"
 "ritwikg3@fa25-cs425-3308.cs.illinois.edu"
 "ritwikg3@fa25-cs425-3309.cs.illinois.edu"
 "ritwikg3@fa25-cs425-3310.cs.illinois.edu"
