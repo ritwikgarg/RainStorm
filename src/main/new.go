@@ -19,8 +19,9 @@ type Request struct {
 }
 
 type Response struct {
-	Output string // stdout or stderr of grep
+	Output string // stdout of grep
 	Error  string // error message if grep fails
+	Count  int    // number of matching lines
 }
 
 // -------- RPC SERVER --------
@@ -83,7 +84,7 @@ func (s *GrepService) Run(req *Request, res *Response) error {
 	res.Output = strings.Join(lines, "\n")
 
 	// Append the count of matching lines
-	res.Output = fmt.Sprintf("%s\n[machine.%d.log] [COUNT] %d", res.Output, machineIndex, count)
+	res.Count = count
 	return nil
 }
 
@@ -129,11 +130,11 @@ func startServer(port int) {
 }
 
 // -------- CLIENT --------
-func sendRequest(peer string, cmd string, results chan<- string) {
+func sendRequest(peer string, cmd string) (string, int) {
 	client, err := rpc.Dial("tcp", peer)
 	if err != nil {
-		results <- fmt.Sprintf("[%s] connection failed: %v", peer, err)
-		return
+		// Return error as log output but count = 0
+		return fmt.Sprintf("[%s] connection failed: %v", peer, err), 0
 	}
 	defer client.Close()
 
@@ -141,27 +142,57 @@ func sendRequest(peer string, cmd string, results chan<- string) {
 	var res Response
 	callErr := client.Call("GrepService.Run", &req, &res)
 	if callErr != nil {
-		results <- fmt.Sprintf("[%s] call error: %v", peer, callErr)
-		return
+		return fmt.Sprintf("[%s] call error: %v", peer, callErr), 0
 	}
 
 	if res.Error != "" {
-		results <- fmt.Sprintf("[%s] error: %s", peer, res.Error)
-	} else if res.Output != "" { // only if grep returned matches
-		// output := fmt.Sprintf("[%s] %s", peer, res.Output)
-		// results <- output
-		/* results <- res.Output --> use this in actual code */
-
-		lines := strings.Split(res.Output, "\n")
-		for i, line := range lines {
-			lines[i] = fmt.Sprintf("[%s] %s", peer, line)
-		}
-
-		results <- strings.Join(lines, "\n") // send ONE message per peer
-	} else {
-		results <- "" // no output to send back
+		return fmt.Sprintf("[%s] error: %s", peer, res.Error), 0
 	}
+
+	if res.Output != "" { // grep found matches
+		// Count matches by counting newlines (last line may be empty)
+		lines := strings.Split(strings.TrimSuffix(res.Output, "\n"), "\n")
+		return res.Output, len(lines)
+	}
+
+	// No matches
+	return "", 0
 }
+
+// // -------- CLIENT --------
+// func sendRequest(peer string, cmd string, results chan<- string) {
+// 	client, err := rpc.Dial("tcp", peer)
+// 	if err != nil {
+// 		results <- fmt.Sprintf("[%s] connection failed: %v", peer, err)
+// 		return
+// 	}
+// 	defer client.Close()
+
+// 	req := Request{Command: cmd}
+// 	var res Response
+// 	callErr := client.Call("GrepService.Run", &req, &res)
+// 	if callErr != nil {
+// 		results <- fmt.Sprintf("[%s] call error: %v", peer, callErr)
+// 		return
+// 	}
+
+// 	if res.Error != "" {
+// 		results <- fmt.Sprintf("[%s] error: %s", peer, res.Error)
+// 	} else if res.Output != "" { // only if grep returned matches
+// 		// output := fmt.Sprintf("[%s] %s", peer, res.Output)
+// 		// results <- output
+// 		/* results <- res.Output --> use this in actual code */
+
+// 		lines := strings.Split(res.Output, "\n")
+// 		for i, line := range lines {
+// 			lines[i] = fmt.Sprintf("[%s] %s", peer, line)
+// 		}
+
+// 		results <- strings.Join(lines, "\n") // send ONE message per peer
+// 	} else {
+// 		results <- "" // no output to send back
+// 	}
+// }
 
 // func writeOutputToNewFile(output string) error {
 // 	// Get hostname
@@ -221,6 +252,62 @@ func writeOutputToNewFile(output, peerName, timestamp string) error {
 	return err
 }
 
+// // -------- MAIN --------
+// func main() {
+// 	// Specify the port for the RPC server
+// 	port := 9000
+
+// 	// Start the RPC server in a separate goroutine that serves grep requests to other peer machines
+// 	startServer(port)
+
+// 	totalMachines := 10
+// 	localIndex := getMachineIndex()
+
+// 	// Build peers array dynamically
+// 	peers := []string{}
+// 	for i := 1; i <= totalMachines; i++ {
+// 		peers = append(peers, fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port))
+// 	}
+
+// 	fmt.Printf("Machine %d listening on port %d, peers: %v\n", localIndex, port, peers)
+
+// 	// ---------------- REPL loop ----------------
+// 	reader := bufio.NewScanner(os.Stdin)
+// 	for {
+// 		fmt.Print(">> ")
+// 		if !reader.Scan() {
+// 			break
+// 		}
+// 		cmd := reader.Text()
+// 		if strings.TrimSpace(cmd) == "" {
+// 			continue
+// 		}
+
+// 		// Send command to peers
+// 		results := make(chan string, len(peers))
+// 		for _, peer := range peers {
+// 			// Send grep request to all peers (including itself)
+// 			go sendRequest(peer, cmd, results)
+// 		}
+
+// 		//Write all peer outputs to a timestamped log file
+// 		runTimestamp := time.Now().Format("20060102_150405")
+
+// 		// Collect responses
+// 		for i := 0; i < len(peers); i++ {
+// 			r := <-results
+// 			peer := peers[i] // corresponding peer name
+// 			if r != "" {
+// 				fmt.Printf("[%s]\n%s\n", peer, r) // print peer name + result
+// 				if err := writeOutputToNewFile(r, peer, runTimestamp); err != nil {
+// 					fmt.Println("Failed to write log:", err)
+// 				}
+// 			}
+// 		}
+
+// 	}
+// }
+
 // -------- MAIN --------
 func main() {
 	// Specify the port for the RPC server
@@ -253,42 +340,41 @@ func main() {
 		}
 
 		// Send command to peers
-		results := make(chan string, len(peers))
+		type result struct {
+			peer   string
+			output string
+			count  int
+		}
+		results := make(chan result, len(peers))
+
 		for _, peer := range peers {
-			// Send grep request to all peers (including itself)
-			go sendRequest(peer, cmd, results)
+			go func(peer string) {
+				// sendRequest should now return (output string, count int)
+				out, count := sendRequest(peer, cmd)
+				results <- result{peer: peer, output: out, count: count}
+			}(peer)
 		}
 
-		// // Collect responses
-		// var allOutput strings.Builder
-		// for i := 0; i < len(peers); i++ {
-		// 	r := <-results
-		// 	if r != "" {
-		// 		allOutput.WriteString(r + "\n")
-		// 		fmt.Println(r) // print to console as well
-		// 	}
-		// }
-
-		// if allOutput.Len() > 0 {
-		// 	if err := writeOutputToNewFile(allOutput.String()); err != nil {
-		// 		fmt.Println("Failed to write log:", err)
-		// 	}
-		// }
-
-		//Write all peer outputs to a timestamped log file
+		// Create timestamped folder for this command
 		runTimestamp := time.Now().Format("20060102_150405")
 
 		// Collect responses
+		totalCount := 0
 		for i := 0; i < len(peers); i++ {
-			r := <-results
-			peer := peers[i] // corresponding peer name
-			if r != "" {
-				fmt.Printf("[%s]\n%s\n", peer, r) // print peer name + result
-				if err := writeOutputToNewFile(r, peer, runTimestamp); err != nil {
+			res := <-results
+			if res.count > 0 {
+				// Print only the count to terminal
+				fmt.Printf("[%s] Matches: %d\n", res.peer, res.count)
+
+				// Write detailed output to file
+				if err := writeOutputToNewFile(res.output, res.peer, runTimestamp); err != nil {
 					fmt.Println("Failed to write log:", err)
 				}
+
+				totalCount += res.count
 			}
 		}
 
+		fmt.Printf("TOTAL MATCHES ACROSS ALL PEERS: %d\n", totalCount)
 	}
 }
