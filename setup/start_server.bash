@@ -55,31 +55,15 @@ fi
 # ---------------------------
 # 3. Start fresh tmux session and run Go program (shared for all users)
 # ---------------------------
-tmux kill-server
-
 TMUX_SESSION="cs-425-shared"
-SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
 TMUX_SOCKET="/tmp/tmux-cs-425.sock"
+SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
 
-# Ensure the shared socket directory exists
-sudo mkdir -p /tmp
-sudo chmod 1777 /tmp  # sticky bit, anyone can write but only owner can delete
+echo "Cleaning up any old tmux server..."
+sudo tmux -S $TMUX_SOCKET kill-server 2>/dev/null || echo "No tmux server running."
 
-# Kill any existing session with this name
-if tmux -S $TMUX_SOCKET has-session -t $TMUX_SESSION 2>/dev/null; then
-    echo "Killing existing tmux session: $TMUX_SESSION"
-    sudo tmux -S $TMUX_SOCKET kill-session -t $TMUX_SESSION
-fi
-
-# Create a new session
 echo "Creating new tmux session: $TMUX_SESSION"
-sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION
+sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION "cd $SRC_DIR && go run new.go"
 
-# Send commands to tmux session
-sudo tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "cd $SRC_DIR" C-m
-sudo tmux -S $TMUX_SOCKET send-keys -t $TMUX_SESSION "go run new.go" C-m
-
-echo "Tmux session '$TMUX_SESSION' is running 'go run new.go' in $SRC_DIR"
-echo "Attach to it using: tmux -S $TMUX_SOCKET attach-session -t $TMUX_SESSION"
-
-
+echo "Tmux session '$TMUX_SESSION' created fresh."
+echo "Attach using: tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
