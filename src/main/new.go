@@ -144,7 +144,6 @@ func sendRequest(peer string, cmd string, results chan<- string) {
 		return
 	}
 
-	var output string
 	if res.Error != "" {
 		results <- fmt.Sprintf("[%s] error: %s", peer, res.Error)
 	} else if res.Output != "" { // only if grep returned matches
