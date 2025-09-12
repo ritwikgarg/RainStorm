@@ -39,6 +39,8 @@ sudo chmod 777 "$TARGET_DIR"
 cd "$TARGET_DIR"
 echo "Current directory: $(pwd)"
 
+sudo rm -rf "$REPO_DIR"  # Force remove existing repo to ensure a fresh start
+
 # Clone or pull latest changes
 if [ -d "$REPO_DIR" ]; then
     echo "Directory $REPO_DIR exists, pulling latest changes from main..."
