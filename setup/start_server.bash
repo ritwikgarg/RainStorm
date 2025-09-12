@@ -93,7 +93,7 @@ echo "Cleaning up any old tmux server..."
 sudo tmux -S $TMUX_SOCKET kill-server 2>/dev/null || echo "No tmux server running."
 
 echo "Creating new tmux session: $TMUX_SESSION"
-sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION "cd $SRC_DIR && go run new.go"
+sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION "cd $SRC_DIR && go run main.go >> ./go.out.txt 2>&1"
 
 echo "Tmux session '$TMUX_SESSION' created fresh."
 echo "Attach using: tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
