@@ -70,7 +70,7 @@ if [ -d "$LOGS_DIR" ]; then
     
     # Keep only the file for this VM, delete others
     for f in vm*; do
-        if [[ "$f" != "vm$VM_NUM" ]]; then
+        if [[ "$f" != "vm$VM_NUM.log" ]]; then
             echo "Deleting $f..."
             rm -f "$f"
         fi
