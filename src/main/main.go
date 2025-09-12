@@ -128,7 +128,7 @@ func startServer(port int) {
 }
 
 // -------- CLIENT --------
-func sendRequest(peer string, cmd string) (string, int) {
+func SendRequest(peer string, cmd string) (string, int) {
 	client, err := rpc.Dial("tcp", peer)
 	if err != nil {
 		// Return error as log output but count = 0
@@ -226,7 +226,7 @@ func main() {
 		for _, peer := range peers {
 			go func(peer string) {
 				// sendRequest should now return (output string, count int)
-				out, count := sendRequest(peer, cmd)
+				out, count := SendRequest(peer, cmd)
 				results <- result{peer: peer, output: out, count: count}
 			}(peer)
 		}
