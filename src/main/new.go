@@ -30,7 +30,7 @@ func (s *GrepService) Run(req *Request, res *Response) error {
 	machineIndex := getMachineIndex()
 
 	// Compute log file name for this machine
-	logFileName := fmt.Sprintf("../logs/machine.%d.log", machineIndex)
+	logFileName := fmt.Sprintf("../logs/vm%d.log", machineIndex)
 
 	// Build full command: append log file at the end
 	fullCmd := fmt.Sprintf("%s %s", req.Command, logFileName)
@@ -74,7 +74,7 @@ func (s *GrepService) Run(req *Request, res *Response) error {
 	// Prepend metadata to every line
 	count := 0
 	for i, line := range lines {
-		lines[i] = fmt.Sprintf("[machine.%d.log] %s", machineIndex, line)
+		lines[i] = fmt.Sprintf("[vm%d.log] %s", machineIndex, line)
 		count++
 	}
 

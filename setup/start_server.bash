@@ -53,6 +53,36 @@ else
 fi
 
 # ---------------------------
+# 2.5. Clean up logs for current VM
+# ---------------------------
+LOGS_DIR="$TARGET_DIR/$REPO_DIR/src/logs"
+
+if [ -d "$LOGS_DIR" ]; then
+    echo "Cleaning up logs in $LOGS_DIR..."
+    
+    # Extract VM number from hostname (last digit in ...-330X)
+    HOSTNAME=$(hostname)
+    VM_NUM=$(echo "$HOSTNAME" | grep -oP '330\K[0-9]')
+
+    echo "Current VM number: $VM_NUM"
+
+    cd "$LOGS_DIR"
+    
+    # Keep only the file for this VM, delete others
+    for f in vm*; do
+        if [[ "$f" != "vm$VM_NUM" ]]; then
+            echo "Deleting $f..."
+            rm -f "$f"
+        fi
+    done
+    
+    echo "Logs cleaned. Only vm$VM_NUM remains."
+else
+    echo "Logs directory not found at $LOGS_DIR. Skipping cleanup."
+fi
+
+
+# ---------------------------
 # 3. Start fresh tmux session and run Go program (shared for all users)
 # ---------------------------
 TMUX_SESSION="cs-425-shared"

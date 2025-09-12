@@ -1,4 +1,0 @@
-2025-08-27 22:30:01.123 [main] INFO  com.example.WebApp - Starting WebApplicationContext in version 1.0.0
-2025-08-27 22:30:02.456 [main] INFO  com.example.DatabaseService - Initializing database connection pool.
-2025-08-27 22:30:02.890 [main] INFO  com.example.DatabaseService - Database connection established.
-2025-089
