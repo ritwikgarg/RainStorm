@@ -1,5 +1,10 @@
 # DLQ-G33
 
+## Unit Test:
+
+### Frequent Pattern : grep -i "PUT"
+### Infrequent Pattern : grep -i "griffin"
+### Rare Pattern : grep -i "156.98.57.6"
 
 
 ## Getting started

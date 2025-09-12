@@ -49,7 +49,7 @@ func TestCompareGroundTruthWithOutput(t *testing.T) {
 	latestFolder := folderNames[len(folderNames)-1]
 
 	// Add category folder inside the latest folder
-	outputPath := filepath.Join(outputDir, latestFolder, *category)
+	outputPath := filepath.Join(outputDir, latestFolder)
 
 	t.Logf("Using latest output folder: %s", outputPath)
 
@@ -57,7 +57,8 @@ func TestCompareGroundTruthWithOutput(t *testing.T) {
 		vmID := strconv.Itoa(i)
 
 		t.Run("VM"+vmID, func(t *testing.T) {
-			gtFile := filepath.Join(groundTruthDir, "vm"+vmID+"_truth.log")
+			// Use category folder in ground truth path
+			gtFile := filepath.Join(groundTruthDir, *category, "vm"+vmID+"_truth.log")
 			outFile := filepath.Join(outputPath,
 				"fa25-cs425-33"+fmt.Sprintf("%02d", i)+"_cs_illinois_edu_9000.log")
 
