@@ -6,6 +6,9 @@
 ### Infrequent Pattern : grep -i "griffin"
 ### Rare Pattern : grep -i "156.98.57.6"
 
+### Command to Run Test file: GO111MODULE=off go test -v -args -category=infrequent
+
+### Command to Attach to Tmux Session: sudo tmux -S /tmp/tmux-cs-425.sock attach -t cs-425-shared
 
 ## Getting started
 
