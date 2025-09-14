@@ -62,11 +62,10 @@ func (s *GrepService) Run(req *Request, res *Response) error {
 
 	// ------- Process grep output --------
 
-	// Add [machine.X.log] before every line
 	outputStr := string(output)
-	lines := strings.Split(outputStr, "\n") // do NOT TrimSpace
+	lines := strings.Split(outputStr, "\n")
 
-	// If the last line is empty (common when grep ends with a newline), remove it
+	// If the last line is empty, remove it
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
@@ -115,6 +114,7 @@ func startServer(port int) {
 	}
 	fmt.Println("Server listening on", address)
 
+	// launch the accept loop in its own goroutine so startServer doesn't block
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -122,7 +122,7 @@ func startServer(port int) {
 				fmt.Println("Accept error:", err)
 				continue
 			}
-			go rpc.ServeConn(conn)
+			go rpc.ServeConn(conn) // handle each client connection concurrently
 		}
 	}()
 }
