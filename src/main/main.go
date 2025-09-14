@@ -106,7 +106,7 @@ func getMachineIndex() int {
 func startServer(port int) {
 	_ = rpc.Register(new(GrepService))
 
-	// This server runs on the localhost, hence we only pass ":port"
+	// This runs server on the localhost, hence we only pass ":port"
 	address := fmt.Sprintf(":%d", port)
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
@@ -225,7 +225,7 @@ func main() {
 
 		for _, peer := range peers {
 			go func(peer string) {
-				// sendRequest should now return (output string, count int)
+				// sendRequest should return (output string, count int)
 				out, count := SendRequest(peer, cmd)
 				results <- result{peer: peer, output: out, count: count}
 			}(peer)
