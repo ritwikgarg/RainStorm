@@ -13,7 +13,7 @@ import (
 )
 
 type Request struct {
-	Command string // e.g. "grep main server.go"
+	Command string // e.g. grep -i "warn"
 }
 
 type Response struct {
