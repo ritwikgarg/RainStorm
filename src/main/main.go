@@ -93,11 +93,9 @@ func getMachineIndex() int {
 	short := parts[0] // "fa25-cs425-3301"
 
 	// last 2 characters
-	index := short[len(short)-2:]
-	fmt.Println("Index:", index) // "01"
+	index := short[len(short)-2:] // "01"
 
 	indexInt, _ := strconv.Atoi(index)
-	fmt.Println("Index as int:", indexInt)
 	return indexInt // "01" -> 1
 }
 
