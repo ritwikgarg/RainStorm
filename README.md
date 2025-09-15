@@ -79,7 +79,8 @@ For example:
 
 * Results are saved in:
   `src/output/<timestamp>/` (separate timestamped folder per query). 
-* Each folder will contain 10 files, each file containing the output from a particular VM.
+* To navigate to the output folder run: `cd ~/../mp1/dlq-g33/src/output/`
+* Each timestamped folder will contain 10 files, each file containing the output from a particular VM.
 
 ---
 
