@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bufio"
+	"dgm-g33/grep"
+	"fmt"
+	"net"
+	"net/rpc"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// -------- RPC SERVER --------
+type GrepService struct{}
+
+func (s *GrepService) Run(req *grep.Request, res *grep.Response) error {
+	// Get local machine index
+	machineIndex := getMachineIndex()
+
+	// Compute log file name for this machine
+	logFileName := fmt.Sprintf("../logs/vm%d.log", machineIndex)
+
+	// Build full command: append log file at the end
+	fullCmd := fmt.Sprintf("%s %s", req.Command, logFileName)
+
+	// Use shell to run the command so all flags, quotes, etc. work
+	cmd := exec.Command("sh", "-c", fullCmd)
+	output, err := cmd.CombinedOutput()
+
+	// Handle exit codes
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		code := exitErr.ExitCode()
+		if code == 1 {
+			// No matches
+			res.Output = ""
+			res.Error = "no matches found"
+			return nil
+		} else if code == 2 {
+			// Invalid grep command
+			res.Output = ""
+			res.Error = "grep command failed: invalid syntax or usage"
+			return nil
+		}
+	}
+
+	if err != nil {
+		res.Error = err.Error()
+		return nil
+	}
+
+	// ------- Process grep output --------
+
+	outputStr := string(output)
+	lines := strings.Split(outputStr, "\n")
+
+	// If the last line is empty, remove it
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+
+	// Prepend metadata to every line
+	count := 0
+	for i, line := range lines {
+		lines[i] = fmt.Sprintf("[vm%d.log] %s", machineIndex, line)
+		count++
+	}
+
+	// Join all lines into a single string
+	res.Output = strings.Join(lines, "\n")
+
+	// Append the count of matching lines
+	res.Count = count
+	return nil
+}
+
+func getMachineIndex() int {
+	hostname, _ := os.Hostname()
+
+	// hostname looks like "fa25-cs425-3301.cs.illinois.edu"
+	parts := strings.Split(hostname, ".")
+	short := parts[0] // "fa25-cs425-3301"
+
+	// last 2 characters
+	index := short[len(short)-2:] // "01"
+
+	indexInt, _ := strconv.Atoi(index)
+	return indexInt // "01" -> 1
+}
+
+// ---------------- START SERVER ----------------
+func startServer(port int) {
+	_ = rpc.Register(new(GrepService))
+
+	// This runs server on the localhost, hence we only pass ":port"
+	address := fmt.Sprintf(":%d", port)
+	ln, err := net.Listen("tcp", address)
+	if err != nil {
+		fmt.Println("Server listen error:", err)
+		return
+	}
+	fmt.Println("Server listening on", address)
+
+	// launch the accept loop in its own goroutine so startServer doesn't block
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				fmt.Println("Accept error:", err)
+				continue
+			}
+			go rpc.ServeConn(conn) // handle each client connection concurrently
+		}
+	}()
+}
+
+// -------- CLIENT --------
+func SendRequest(peer string, cmd string) (string, int) {
+	client, err := rpc.Dial("tcp", peer)
+	if err != nil {
+		// Return error as log output but count = 0
+		return fmt.Sprintf("[%s] connection failed: %v", peer, err), 0
+	}
+	defer client.Close()
+
+	req := grep.Request{Command: cmd}
+	var res grep.Response
+	callErr := client.Call("GrepService.Run", &req, &res)
+	if callErr != nil {
+		return fmt.Sprintf("[%s] call error: %v", peer, callErr), 0
+	}
+
+	if res.Error != "" {
+		return fmt.Sprintf("[%s] error: %s", peer, res.Error), 0
+	}
+
+	if res.Output != "" { // grep found matches
+		// Count matches by counting newlines (last line may be empty)
+		lines := strings.Split(strings.TrimSuffix(res.Output, "\n"), "\n")
+		return res.Output, len(lines)
+	}
+
+	// No matches
+	return "", 0
+}
+
+func writeOutputToNewFile(output, peerName, timestamp string) error {
+	// Sanitize peer name for filename
+	safePeerName := strings.ReplaceAll(peerName, ":", "_")
+	safePeerName = strings.ReplaceAll(safePeerName, ".", "_")
+
+	// Ensure output directory for this run exists
+	outputDir := fmt.Sprintf("../output/%s", timestamp)
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
+	}
+
+	// Build filename
+	filename := fmt.Sprintf("%s/%s.log", outputDir, safePeerName)
+
+	// Create and write to file
+	file, err := os.Create(filename)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	_, err = file.WriteString(output)
+	return err
+}
+
+// -------- MAIN --------
+func main() {
+	// Specify the port for the RPC server
+	port := 9000
+
+	// Start the RPC server in a separate goroutine that serves grep requests to other peer machines
+	startServer(port)
+
+	totalMachines := 10
+	localIndex := getMachineIndex()
+
+	// Build peers array dynamically
+	peers := []string{}
+	for i := 1; i <= totalMachines; i++ {
+		peers = append(peers, fmt.Sprintf("fa25-cs425-33%02d.cs.illinois.edu:%d", i, port))
+	}
+
+	fmt.Printf("Machine %d listening on port %d, peers: %v\n", localIndex, port, peers)
+
+	// ---------------- REPL loop ----------------
+	reader := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print(">> ")
+		if !reader.Scan() {
+			break
+		}
+		cmd := reader.Text()
+		if strings.TrimSpace(cmd) == "" {
+			continue
+		}
+
+		// Send command to peers
+		type result struct {
+			peer   string
+			output string
+			count  int
+		}
+		results := make(chan result, len(peers))
+
+		start := time.Now()
+
+		for _, peer := range peers {
+			go func(peer string) {
+				// sendRequest should return (output string, count int)
+				out, count := SendRequest(peer, cmd)
+				results <- result{peer: peer, output: out, count: count}
+			}(peer)
+		}
+
+		elapsed := time.Since(start)
+
+		// Create timestamped folder for this command
+		runTimestamp := time.Now().Format("20060102_150405")
+
+		// Collect responses
+		totalCount := 0
+		for i := 0; i < len(peers); i++ {
+			res := <-results
+			if res.count >= 0 {
+				// Print only the count to terminal
+				fmt.Printf("[%s] Matches: %d\n", res.peer, res.count)
+
+				// Write detailed output to file
+				if err := writeOutputToNewFile(res.output, res.peer, runTimestamp); err != nil {
+					fmt.Println("Failed to write log:", err)
+				}
+
+				totalCount += res.count
+			}
+		}
+
+		fmt.Printf("TOTAL MATCHES ACROSS ALL PEERS: %d\n", totalCount)
+		fmt.Printf("QUERY EXECUTION TIME: %v\n", elapsed)
+	}
+}
