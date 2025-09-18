@@ -77,7 +77,7 @@ ssh-add "$SSH_KEY"
 # ---------------------------
 # 4. Clone or update GitLab repo inside ~/mp1
 # ---------------------------
-TARGET_DIR="/home/mp1"
+TARGET_DIR="/home/mp2"
 REPO_DIR="dgm-g33"
 REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/dgm-g33.git"
 
