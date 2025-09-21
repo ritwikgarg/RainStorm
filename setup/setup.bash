@@ -84,7 +84,7 @@ REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/dgm-g33.git"
 # Create mp1 folder if it doesn't exist
 if [ ! -d "$TARGET_DIR" ]; then
     echo "Creating directory $TARGET_DIR..."
-    mkdir -p "$TARGET_DIR"
+    sudo mkdir -p "$TARGET_DIR"
 fi
 
 sudo chmod 777 "$TARGET_DIR"
