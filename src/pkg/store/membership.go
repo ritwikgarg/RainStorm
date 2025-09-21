@@ -3,7 +3,7 @@ package store
 
 import (
 	nodeid "dgm-g33/pkg/node"
-	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -72,6 +72,8 @@ func New(self nodeid.NodeID) *Store {
 	k := self.EP.EndpointToString()
 	store.entries[k] = selfEntry
 
+	log.Printf("Store initialized with self entry: %+v\n", *selfEntry)
+
 	return store
 }
 
@@ -82,21 +84,27 @@ func New(self nodeid.NodeID) *Store {
 func (s *Store) Snapshot() (list []MemberEntry, version uint64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	fmt.Print(("Store version: "), s.version, "\n")
+	// log.Print(("Store version: "), s.version, "\n")
 	entryMap := s.entries
 	list = make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
-		fmt.Print(("Entry: "), *entry, "\n")
+		// log.Print(("Entry: "), *entry, "\n")
 		list = append(list, *entry) // dereferencing pointer to copy value
 	}
 	return list, s.version
+}
+
+func (s *Store) SelfID() nodeid.NodeID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.selfID
 }
 
 // Size returns number of entries.
 func (s *Store) Size() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	fmt.Print(("Size: "), len(s.entries), "\n")
+	log.Print(("Size: "), len(s.entries), "\n")
 	return len(s.entries)
 }
 
@@ -105,7 +113,7 @@ func (s *Store) Size() int {
 func (s *Store) Version() uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	fmt.Print(("Version: "), s.version, "\n")
+	log.Print(("Version: "), s.version, "\n")
 	return s.version
 }
 
@@ -115,27 +123,13 @@ func (s *Store) Get(id nodeid.NodeID) (MemberEntry, bool) {
 	defer s.mu.RUnlock()
 	lookupKey := id.EP.EndpointToString()
 	if entry, ok := s.entries[lookupKey]; ok {
-		fmt.Print(("Get: "), *entry, "\n")
+		log.Print(("Get: "), *entry, "\n")
 		return *entry, true // dereference pointer to return value copy
 	} else {
-		fmt.Print(("Get: not found\n"))
+		log.Print(("Get: not found\n"))
 	}
 	return MemberEntry{}, false
 }
-
-// Self returns current self NodeID and incarnation.
-// func (s *Store) Self() (id nodeid.NodeID, inc uint64) {
-// 	s.mu.RLock()
-// 	defer s.mu.RUnlock()
-// 	lookupKey := id.EP.EndpointToString()
-// 	if entry, ok := s.entries[lookupKey]; ok {
-// 		fmt.Print(("Self: "), entry, "\n")
-// 		return entry.ID, entry.Incarnation
-// 	} else {
-// 		fmt.Print(("Self: not found\n"))
-// 	}
-// 	return nodeid.NodeID{}, 0
-// }
 
 // -------------------- Idempotent Apply APIs --------------------
 //
@@ -158,9 +152,9 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 		if updateVersion {
 			s.version++
 		}
-		fmt.Printf("Apply: %s updated existing entry: %+v\n", state.StateToString(), *entry)
+		log.Printf("Apply: %s updated existing entry: %+v\n", state.StateToString(), *entry)
 	} else {
-		fmt.Print("Entry not found \n")
+		log.Print("Entry not found \n")
 	}
 }
 
@@ -170,71 +164,15 @@ func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint
 	s.apply(incomingNodeID, incomingIncNumber, state, true)
 }
 
-// func (s *Store) applyAlive(incomingNodeID nodeid.NodeID, incomingIncNumber uint64) {
-// 	lookupKey := incomingNodeID.EP.EndpointToString()
-// 	now := time.Now()
-// 	if entry, ok := s.entries[lookupKey]; ok {
-// 		entry.LastUpdate = now
-// 		entry.State = StateAlive
-// 		entry.Incarnation = incomingIncNumber
-// 		s.version++
-// 		fmt.Print(("ApplyAlive: updated existing entry: "), *entry, "\n")
-// 	} else {
-// 		fmt.Print("Entry not found \n")
-// 	}
-// }
-
-// func (s *Store) applySuspect(incomingNodeID nodeid.NodeID, incomingIncNumber uint64) {
-// 	lookupKey := incomingNodeID.EP.EndpointToString()
-// 	now := time.Now()
-// 	if entry, ok := s.entries[lookupKey]; ok {
-// 		entry.LastUpdate = now
-// 		entry.State = StateSuspect
-// 		entry.Incarnation = incomingIncNumber
-// 		s.version++
-// 		fmt.Print(("ApplySuspect: updated existing entry: "), *entry, "\n")
-// 	} else {
-// 		fmt.Print("Entry not found \n")
-// 	}
-// }
-
-// func (s *Store) applyFailed(incomingNodeID nodeid.NodeID, incomingIncNumber uint64) {
-// 	lookupKey := incomingNodeID.EP.EndpointToString()
-// 	now := time.Now()
-// 	if entry, ok := s.entries[lookupKey]; ok {
-// 		entry.LastUpdate = now
-// 		entry.State = StateFailed
-// 		entry.Incarnation = incomingIncNumber
-// 		s.version++
-// 		fmt.Print(("ApplyFailed: updated existing entry: "), *entry, "\n")
-// 	} else {
-// 		fmt.Print("Entry not found \n")
-// 	}
-// }
-
-// func (s *Store) applyLeft(incomingNodeID nodeid.NodeID, incomingIncNumber uint64) {
-// 	lookupKey := incomingNodeID.EP.EndpointToString()
-// 	now := time.Now()
-// 	if entry, ok := s.entries[lookupKey]; ok {
-// 		entry.LastUpdate = now
-// 		entry.State = StateLeft
-// 		entry.Incarnation = incomingIncNumber
-// 		s.version++
-// 		fmt.Print(("ApplyLeft: updated existing entry: "), *entry, "\n")
-// 	} else {
-// 		fmt.Print("Entry not found \n")
-// 	}
-// }
-
 // Delete removes an entry (used after suspicion/leave grace period).
 func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	if entry, ok := s.entries[lookupKey]; ok {
 		delete(s.entries, lookupKey)
 		s.version++
-		fmt.Print(("Entry deleted: "), *entry, "\n")
+		log.Print(("Entry deleted: "), *entry, "\n")
 	} else {
-		fmt.Print("Entry not found \n")
+		log.Print("Entry not found \n")
 	}
 }
 
@@ -244,7 +182,7 @@ func (s *Store) normalizeBoot(newMemberEntry MemberEntry) {
 	lookupKey := newMemberEntry.ID.EP.EndpointToString()
 	s.entries[lookupKey] = &newMemberEntry
 	s.version++
-	fmt.Print("Boot of incoming entry node is newer, replacing old entry with the new one \n")
+	log.Print("Boot of incoming entry node is newer, replacing old entry with the new one \n")
 }
 
 // ----------------------- Self operations -----------------------
@@ -257,9 +195,9 @@ func (s *Store) selfBumpIncarnation() {
 		entry.Incarnation++
 		entry.LastUpdate, entry.State = time.Now(), StateAlive // Refuting suspicion, mark self as Alive
 		s.version++
-		fmt.Print(("SelfBumpIncarnation: new incarnation: "), entry.Incarnation, "\n")
+		log.Print(("SelfBumpIncarnation: new incarnation: "), entry.Incarnation, "\n")
 	} else {
-		fmt.Print("Self entry not found \n")
+		log.Print("Self entry not found \n")
 	}
 }
 
@@ -271,9 +209,9 @@ func (s *Store) SetSelfState(st State) {
 	if entry, ok := s.entries[lookupKey]; ok {
 		entry.State, entry.LastUpdate = st, time.Now()
 		s.version++
-		fmt.Print(("SetSelfState: new state: "), entry.State, "\n")
+		log.Print(("SetSelfState: new state: "), entry.State, "\n")
 	} else {
-		fmt.Print("Self entry not found \n")
+		log.Print("Self entry not found \n")
 	}
 }
 
@@ -323,11 +261,13 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 				}
 				return
 			} else if (int(incomingMemberEntry.State) == int(existingEntry.State)) && (incomingMemberEntry.State == StateAlive) {
+				log.Printf("Received heartbeat for Alive entry: %+v\n", incomingMemberEntry)
 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateAlive, false) // No version bump for Alive->Alive (heartbeat)
 			}
 		}
 	} else {
 		// New entry, add it to the membership list
+		log.Print("New entry, adding to membership list", incomingMemberEntry, "\n")
 		incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++

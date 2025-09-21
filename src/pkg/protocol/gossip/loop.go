@@ -1,52 +1,67 @@
-// pkg/protocol/gossip/loop.go
 package gossip
 
 import (
-	"dgm-g33/pkg/protocol/common"
-	"dgm-g33/pkg/store"
-	"dgm-g33/pkg/transport"
-	"dgm-g33/pkg/wire"
 	"math/rand"
 	"net"
 	"time"
+
+	"dgm-g33/pkg/store"
+	"dgm-g33/pkg/transport"
+	"dgm-g33/pkg/wire"
 )
 
 type Loop struct {
-	St           *store.Store
-	Net          *transport.UDP
-	Peers        []string      // "ip:port"
-	Fanout       int           // k peers per tick
-	Period       time.Duration // heartbeat interval
-	DropRateRecv float64       // optional receiver-side drop
+	St    *store.Store
+	Net   *transport.UDP
+	Peers []string
+
+	Fanout int
+	Period time.Duration
+
+	DropRateRecv float64
+
+	stop chan struct{}
+}
+
+func New(st *store.Store, net *transport.UDP, peers []string, period time.Duration, fanout int) *Loop {
+	return &Loop{
+		St:     st,
+		Net:    net,
+		Peers:  peers,
+		Fanout: fanout,
+		Period: period,
+		stop:   make(chan struct{}),
+	}
 }
 
 func (l *Loop) Run(recvBuf int) {
 	go l.recvLoop(recvBuf)
 	go l.txLoop()
 }
+func (l *Loop) Close() { close(l.stop) }
 
 func (l *Loop) recvLoop(recvBuf int) {
 	buf := make([]byte, recvBuf)
 	for {
-		n, from, err := l.Net.Read(buf)
+		select {
+		case <-l.stop:
+			return
+		default:
+		}
+		n, _, err := l.Net.Read(buf)
 		if err != nil {
 			return
 		}
-		if l.shouldDrop() {
+		if l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv {
 			continue
 		}
-
 		msg, err := wire.DecodeMessage(buf[:n])
 		if err != nil {
 			continue
 		}
-
-		// Gossip should only send MsgGossip, but be liberal in what you accept:
 		switch msg.Type {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck:
 			l.St.MergeFullList(msg.List)
-			// No ACKs in gossip; if you get a Ping here, you can ignore or reply with MsgGossip.
-			_ = from // you could write back a gossip message if you want a “push-pull” step
 		}
 	}
 }
@@ -54,33 +69,30 @@ func (l *Loop) recvLoop(recvBuf int) {
 func (l *Loop) txLoop() {
 	t := time.NewTicker(l.Period)
 	defer t.Stop()
-	for range t.C {
+	for {
+		select {
+		case <-l.stop:
+			return
+		case <-t.C:
+		}
 		if len(l.Peers) == 0 {
 			continue
 		}
-
-		// pick up to Fanout distinct peers
-		randomPeers := common.KDistinct(l.Peers, l.Fanout)
+		perm := rand.Perm(len(l.Peers))
+		k := l.Fanout
+		if k > len(perm) {
+			k = len(perm)
+		}
 
 		membershipList, _ := l.St.Snapshot()
-		// build once per tick
-		msg := wire.Message{
-			Type: wire.MsgGossip,
-			// Nonce unused; leave 0
-			List: membershipList,
-		}
+		msg := wire.Message{Type: wire.MsgGossip, List: membershipList}
 		b, _ := wire.EncodeMessage(msg)
-
-		for i := 0; i < l.Fanout; i++ {
-			to, err := net.ResolveUDPAddr("udp", randomPeers[i])
+		for i := 0; i < k; i++ {
+			to, err := net.ResolveUDPAddr("udp", l.Peers[perm[i]])
 			if err != nil {
 				continue
 			}
 			_ = l.Net.WriteTo(b, to)
 		}
 	}
-}
-
-func (l *Loop) shouldDrop() bool {
-	return l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv
 }

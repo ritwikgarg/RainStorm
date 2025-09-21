@@ -24,6 +24,7 @@ type Loop struct {
 
 	// internal
 	inflight *common.Inflight
+	stop     chan struct{}
 }
 
 func New(st *store.Store, net *transport.UDP, peers []string, pingEvery, ackTimeout time.Duration) *Loop {
@@ -34,6 +35,7 @@ func New(st *store.Store, net *transport.UDP, peers []string, pingEvery, ackTime
 		PingEvery:  pingEvery,
 		AckTimeout: ackTimeout,
 		inflight:   common.NewInflight(),
+		stop:       make(chan struct{}),
 	}
 }
 
@@ -42,6 +44,7 @@ func (l *Loop) Run(recvBuf int) {
 	go l.recvLoop(recvBuf)
 	go l.pingLoop()
 }
+func (l *Loop) Close() { close(l.stop) }
 
 func (l *Loop) recvLoop(recvBuf int) {
 	buf := make([]byte, recvBuf)
@@ -113,7 +116,7 @@ func (l *Loop) pingLoop() {
 
 		// Track ping for timeout (optional: use a separate goroutine to reap).
 		l.inflight.Add(nonce, l.AckTimeout)
-		// You can scan for expired nonces and mark suspects here or in a separate ticker:
+		// TODO: scan for expired nonces and mark suspects here or in a separate ticker:
 		// for _, n := range l.inflight.Expired(time.Now()) { /* handle timeout */ }
 	}
 }
