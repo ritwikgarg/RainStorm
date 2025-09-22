@@ -45,6 +45,12 @@ type MemberEntry struct {
 	LastUpdate  time.Time
 }
 
+type MemberEntryWithoutTimestamp struct {
+	ID          nodeid.NodeID
+	Incarnation uint64
+	State       State
+}
+
 // Store owns the full membership list and conflict resolution.
 type Store struct {
 	mu      sync.RWMutex
@@ -75,6 +81,37 @@ func New(self nodeid.NodeID) *Store {
 	log.Printf("Store initialized with self entry: %+v\n", *selfEntry)
 
 	return store
+}
+
+// ------------------------ Coversion Functions ------------------
+
+// ConvertToWithoutTimestamps converts a slice of MemberEntry values to a slice of
+// MemberEntryWithoutTimestamp values.
+func (s *Store) ConvertToWithoutTimestamps(in []MemberEntry) []MemberEntryWithoutTimestamp {
+	out := make([]MemberEntryWithoutTimestamp, len(in))
+	for i, e := range in {
+		out[i] = MemberEntryWithoutTimestamp{
+			ID:          e.ID,
+			Incarnation: e.Incarnation,
+			State:       e.State,
+		}
+	}
+	return out
+}
+
+// ConvertFromWithoutTimestamps converts a slice of MemberEntryWithoutTimestamp
+// back to full MemberEntry values, using the provided LastUpdate for all.
+func (s *Store) ConvertFromWithoutTimestamps(in []MemberEntryWithoutTimestamp) []MemberEntry {
+	out := make([]MemberEntry, len(in))
+	for i := range in {
+		out[i] = MemberEntry{
+			ID:          in[i].ID,
+			Incarnation: in[i].Incarnation,
+			State:       in[i].State,
+			LastUpdate:  time.Time{},
+		}
+	}
+	return out
 }
 
 // --------------------------- Queries ---------------------------
@@ -146,6 +183,13 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	now := time.Now()
 	if entry, ok := s.entries[lookupKey]; ok {
+		// if state == StateAlive && entry.State == StateAlive {
+		// 	// Heartbeat for Alive entry, update last update time
+		// 	entry.LastUpdate = now
+		// }
+		// if entry.State != state {
+		// 	entry.LastUpdate = now
+		// }
 		entry.LastUpdate = now
 		entry.State = state
 		entry.Incarnation = incomingIncNumber
@@ -179,7 +223,9 @@ func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 // NormalizeBoot resolves cases where two NodeIDs for the same endpoint exist.
 // Keep the newer boot (by nodeid.Compare) and drop the older.
 func (s *Store) normalizeBoot(newMemberEntry MemberEntry) {
+	//Since lookupkey for both entries will be same, we don't need to delete previous entry, instead just replace it with new entry
 	lookupKey := newMemberEntry.ID.EP.EndpointToString()
+	newMemberEntry.LastUpdate = time.Now()
 	s.entries[lookupKey] = &newMemberEntry
 	s.version++
 	log.Print("Boot of incoming entry node is newer, replacing old entry with the new one \n")

@@ -32,7 +32,7 @@ type Daemon struct {
 func Run(cfg config.Config) (*Daemon, error) {
 	ap, err := netip.ParseAddrPort(strings.TrimSpace(cfg.SelfAddr))
 	if err != nil {
-		// handle invalid "ip:port" (IPv6 must be bracketed like "[::1]:8080")
+		// handle invalid "ip:port"
 		panic(err) // or return an error
 	}
 
@@ -41,13 +41,10 @@ func Run(cfg config.Config) (*Daemon, error) {
 		Port: ap.Port(), // uint16
 	}
 
-	nodeID := &nodeid.NodeID{
-		EP:        *endpoint,
-		TimeStamp: uint64(time.Now().UnixNano()),
-	}
+	selfNodeID := nodeid.New(*endpoint)
 
 	// NOTE: if you use nodeid.NodeID, create it and pass that to store.New(...) instead of a string.
-	st := store.New(*nodeID)
+	st := store.New(selfNodeID)
 
 	// UDP
 	udp, err := transport.Listen(cfg.BindAddr)
@@ -80,9 +77,9 @@ func (d *Daemon) startProtocol(cfg config.Config) {
 	switch cfg.Mode {
 	case config.ModePingAck:
 		d.stopGossip()
-		d.loopPA = pingack.New(d.st, d.net, cfg.Peers, cfg.PingEvery, cfg.AckTimeout)
+		d.loopPA = pingack.New(d.st, d.net, cfg.Peers, cfg.PingEvery, cfg.AckTimeout) // TODO: add PingFanout
 		d.loopPA.DropRateRecv = cfg.DropRateRecv
-		d.loopPA.Run(64 << 10)
+		d.loopPA.Run(64 << 10) // 64KB recv buffer
 	case config.ModeGossip:
 		d.stopPingAck()
 		d.loopGo = gossip.New(d.st, d.net, cfg.Peers, cfg.GossipPeriod, cfg.GossipFanout)

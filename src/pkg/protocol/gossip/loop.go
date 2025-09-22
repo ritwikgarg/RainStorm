@@ -35,9 +35,11 @@ func New(st *store.Store, net *transport.UDP, peers []string, period time.Durati
 }
 
 func (l *Loop) Run(recvBuf int) {
+	// Separate loops for recv and send loops
 	go l.recvLoop(recvBuf)
 	go l.txLoop()
 }
+
 func (l *Loop) Close() { close(l.stop) }
 
 func (l *Loop) recvLoop(recvBuf int) {
@@ -56,12 +58,13 @@ func (l *Loop) recvLoop(recvBuf int) {
 			continue
 		}
 		msg, err := wire.DecodeMessage(buf[:n])
+		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		if err != nil {
 			continue
 		}
 		switch msg.Type {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck:
-			l.St.MergeFullList(msg.List)
+			l.St.MergeFullList(withTS)
 		}
 	}
 }
@@ -85,7 +88,9 @@ func (l *Loop) txLoop() {
 		}
 
 		membershipList, _ := l.St.Snapshot()
-		msg := wire.Message{Type: wire.MsgGossip, List: membershipList}
+		withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
+
+		msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
 		b, _ := wire.EncodeMessage(msg)
 		for i := 0; i < k; i++ {
 			to, err := net.ResolveUDPAddr("udp", l.Peers[perm[i]])

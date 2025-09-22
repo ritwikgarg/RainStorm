@@ -28,6 +28,7 @@ type Config struct {
 	// Ping/Ack knobs
 	PingEvery  time.Duration `json:"ping_every"`
 	AckTimeout time.Duration `json:"ack_timeout"`
+	//TODO: add PingFanout
 
 	// Gossip knobs
 	GossipPeriod time.Duration `json:"gossip_period"`
@@ -58,7 +59,7 @@ func Defaults() Config {
 		TSuspect:     3 * time.Second,
 		TFail:        5 * time.Second,
 		TCleanup:     60 * time.Second,
-		DropRateRecv: 0.0,
+		DropRateRecv: 0.0, // [0..1]
 		AdminHTTP:    ":8080",
 	}
 }
