@@ -9,44 +9,38 @@ import (
 	"dgm-g33/pkg/suspicion"
 	"dgm-g33/pkg/transport"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
-	"time"
 )
 
 type Daemon struct {
 	st  *store.Store
 	net *transport.UDP
 
-	mode   atomic.Value // holds config.Mode
+	mode   atomic.Value // fast path for current mode
 	loopPA *pingack.Loop
 	loopGo *gossip.Loop
 	sm     *suspicion.Manager
 
-	cfg config.Config
+	cfg   config.Config
+	cfgMu sync.RWMutex // central lock for live config
 }
 
 func Run(cfg config.Config) (*Daemon, error) {
 	ap, err := netip.ParseAddrPort(strings.TrimSpace(cfg.SelfAddr))
 	if err != nil {
-		// handle invalid "ip:port"
-		panic(err) // or return an error
+		return nil, fmt.Errorf("invalid self addr: %w", err)
 	}
-
-	endpoint := &nodeid.Endpoint{
-		IP:   ap.Addr(), // netip.Addr
-		Port: ap.Port(), // uint16
-	}
-
+	endpoint := &nodeid.Endpoint{IP: ap.Addr(), Port: ap.Port()}
 	selfNodeID := nodeid.New(*endpoint)
 
-	// NOTE: if you use nodeid.NodeID, create it and pass that to store.New(...) instead of a string.
 	st := store.New(selfNodeID)
 
-	// UDP
 	udp, err := transport.Listen(cfg.BindAddr)
 	if err != nil {
 		return nil, err
@@ -55,7 +49,7 @@ func Run(cfg config.Config) (*Daemon, error) {
 	d := &Daemon{st: st, net: udp, cfg: cfg}
 	d.mode.Store(cfg.Mode)
 
-	// Suspicion manager runs regardless of protocol
+	// Suspicion manager (always runs; thresholds can be tuned live)
 	d.sm = &suspicion.Manager{
 		St:       st,
 		TSuspect: cfg.TSuspect,
@@ -64,10 +58,10 @@ func Run(cfg config.Config) (*Daemon, error) {
 	}
 	go d.sm.Run()
 
-	// Start the selected protocol
+	// Start protocol according to current config
 	d.startProtocol(cfg)
 
-	// Admin HTTP for runtime tweaks (also running on a separate goroutine)
+	// Admin HTTP (CLI path). No “announce now”—loops piggyback on their next tick.
 	go d.adminHTTP(cfg.AdminHTTP)
 
 	return d, nil
@@ -77,15 +71,23 @@ func (d *Daemon) startProtocol(cfg config.Config) {
 	switch cfg.Mode {
 	case config.ModePingAck:
 		d.stopGossip()
-		d.loopPA = pingack.New(d.st, d.net, cfg.Peers, cfg.PingEvery, cfg.AckTimeout) // TODO: add PingFanout
+		d.loopPA = pingack.New(d.st, d.net, cfg.PingEvery, cfg.AckTimeout, cfg.PingFanout)
 		d.loopPA.DropRateRecv = cfg.DropRateRecv
-		d.loopPA.Run(64 << 10) // 64KB recv buffer
+		// Wire config piggyback and inbound apply
+		d.loopPA.SetConfigDTO(cfg.ToDTO())
+		d.loopPA.OnConfig = d.onConfigFromWire
+		d.loopPA.Run(64 << 10)
+
 	case config.ModeGossip:
 		d.stopPingAck()
-		d.loopGo = gossip.New(d.st, d.net, cfg.Peers, cfg.GossipPeriod, cfg.GossipFanout)
+		d.loopGo = gossip.New(d.st, d.net, cfg.GossipPeriod, cfg.GossipFanout)
 		d.loopGo.DropRateRecv = cfg.DropRateRecv
+		// Wire config piggyback and inbound apply
+		d.loopGo.SetConfigDTO(cfg.ToDTO())
+		d.loopGo.OnConfig = d.onConfigFromWire
 		d.loopGo.Run(64 << 10)
 	}
+	d.mode.Store(cfg.Mode)
 }
 
 func (d *Daemon) stopPingAck() {
@@ -94,6 +96,7 @@ func (d *Daemon) stopPingAck() {
 		d.loopPA = nil
 	}
 }
+
 func (d *Daemon) stopGossip() {
 	if d.loopGo != nil {
 		d.loopGo.Close()
@@ -101,60 +104,98 @@ func (d *Daemon) stopGossip() {
 	}
 }
 
-func (d *Daemon) adminHTTP(addr string) {
-	type setReq struct {
-		Mode         *config.Mode   `json:"mode,omitempty"`
-		DropRateRecv *float64       `json:"drop_rate_recv,omitempty"`
-		PingEvery    *time.Duration `json:"ping_every,omitempty"`
-		GossipPeriod *time.Duration `json:"gossip_period,omitempty"`
-		GossipFanout *int           `json:"gossip_fanout,omitempty"`
-		// TODO: Add PingFanout, TSuspect, TFail, TCleanup
+// applyRuntime pushes updated knobs into running components and restarts loops if the mode changed.
+// It also refreshes each loop's cached ConfigDTO so the next normal send carries the latest config.
+func (d *Daemon) applyRuntime(prev, next config.Config) {
+	// Suspicion thresholds
+	if d.sm != nil {
+		d.sm.TSuspect = next.TSuspect
+		d.sm.TFail = next.TFail
+		d.sm.TCleanup = next.TCleanup
 	}
 
+	modeChanged := prev.Mode != next.Mode
+
+	switch next.Mode {
+	case config.ModePingAck:
+		if modeChanged || d.loopPA == nil {
+			d.startProtocol(next)
+		} else {
+			// live-tune ping/ack
+			d.loopPA.DropRateRecv = next.DropRateRecv
+			d.loopPA.PingEvery = next.PingEvery
+			// If your ping loop uses AckTimeout internally, wire it through the loop too.
+		}
+	case config.ModeGossip:
+		if modeChanged || d.loopGo == nil {
+			d.startProtocol(next)
+		} else {
+			// live-tune gossip
+			d.loopGo.DropRateRecv = next.DropRateRecv
+			d.loopGo.GossipPeriod = next.GossipPeriod
+			d.loopGo.GossipFanout = next.GossipFanout
+		}
+	}
+
+	// Always refresh per-loop ConfigDTO cache so the *next normal send* piggybacks it.
+	dto := next.ToDTO()
+	if d.loopGo != nil {
+		d.loopGo.SetConfigDTO(dto)
+	}
+	if d.loopPA != nil {
+		d.loopPA.SetConfigDTO(dto)
+	}
+}
+
+// onConfigFromWire is called by loops when a message with Cfg arrives.
+// Treat it as a remote update: apply only if Version is strictly newer.
+func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
+	d.cfgMu.Lock()
+	prev := d.cfg
+	changed, err := d.cfg.ApplyRemote(dto) // requires dto.Version and > current.Version
+	next := d.cfg
+	d.cfgMu.Unlock()
+
+	if err != nil || !changed {
+		return
+	}
+	d.applyRuntime(prev, next)
+}
+
+func (d *Daemon) adminHTTP(addr string) {
+	// GET returns the DTO (cluster knobs only)
 	http.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(d.cfg)
+		d.cfgMu.RLock()
+		dto := d.cfg.ToDTO()
+		d.cfgMu.RUnlock()
+		_ = json.NewEncoder(w).Encode(dto)
 	})
 
+	// SET applies local (CLI) updates:
+	// bump version locally and rely on loops to piggyback this DTO
+	// on their next normal send—no immediate announce.
 	http.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
-		var req setReq
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), 400)
+		var dto config.ConfigDTO
+		if err := json.NewDecoder(r.Body).Decode(&dto); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		// Apply live changes
-		if req.DropRateRecv != nil {
-			d.cfg.DropRateRecv = *req.DropRateRecv
-			if d.loopPA != nil {
-				d.loopPA.DropRateRecv = *req.DropRateRecv
-			}
-			if d.loopGo != nil {
-				d.loopGo.DropRateRecv = *req.DropRateRecv
-			}
+
+		d.cfgMu.Lock()
+		prev := d.cfg
+		changed, err := d.cfg.BumpAndApplyLocal(dto)
+		next := d.cfg
+		d.cfgMu.Unlock()
+
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-		if req.PingEvery != nil {
-			d.cfg.PingEvery = *req.PingEvery
-			if d.loopPA != nil {
-				d.loopPA.PingEvery = *req.PingEvery
-			}
+		if changed {
+			d.applyRuntime(prev, next)
+			// No "announce now" — loops carry next.ToDTO() on the next scheduled ping/gossip.
 		}
-		if req.GossipPeriod != nil {
-			d.cfg.GossipPeriod = *req.GossipPeriod
-			if d.loopGo != nil {
-				d.loopGo.Period = *req.GossipPeriod
-			}
-		}
-		if req.GossipFanout != nil {
-			d.cfg.GossipFanout = *req.GossipFanout
-			if d.loopGo != nil {
-				d.loopGo.Fanout = *req.GossipFanout
-			}
-		}
-		if req.Mode != nil && *req.Mode != d.cfg.Mode {
-			d.cfg.Mode = *req.Mode
-			d.startProtocol(d.cfg) // will stop the other driver and start the new one
-			d.mode.Store(d.cfg.Mode)
-		}
-		_ = json.NewEncoder(w).Encode(d.cfg)
+		_ = json.NewEncoder(w).Encode(next.ToDTO())
 	})
 
 	log.Printf("admin http listening on %s", addr)

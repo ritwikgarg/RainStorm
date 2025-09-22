@@ -2,62 +2,86 @@
 package pingack
 
 import (
+	"dgm-g33/pkg/config"
 	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/transport"
 	"dgm-g33/pkg/wire"
 	"log"
 	"math/rand"
+	"net"
+	"sync/atomic"
 	"time"
 )
 
 type Loop struct {
-	St    *store.Store
-	Net   *transport.UDP
-	Peers []string // "ip:port"
+	St  *store.Store
+	Net *transport.UDP
 
 	// timings
 	PingEvery  time.Duration
 	AckTimeout time.Duration
-	// TODO: add PingFanout
+	PingFanout int
 
-	// testing knobs
 	DropRateRecv float64 // simulate receiver-side drop
 
 	// internal
 	inflight *common.Inflight
 	stop     chan struct{}
+
+	// latest config to piggyback (set by daemon) + callback to apply inbound configs
+	cfgDTO   atomic.Value           // stores config.ConfigDTO
+	OnConfig func(config.ConfigDTO) // callback function to apply inbound config
 }
 
-func New(st *store.Store, net *transport.UDP, peers []string, pingEvery, ackTimeout time.Duration) *Loop {
-	return &Loop{
+func New(st *store.Store, net *transport.UDP, pingEvery, ackTimeout time.Duration, pingFanout int) *Loop {
+	l := &Loop{
 		St:         st,
 		Net:        net,
-		Peers:      peers,
 		PingEvery:  pingEvery,
 		AckTimeout: ackTimeout,
+		PingFanout: pingFanout,
 		inflight:   common.NewInflight(),
 		stop:       make(chan struct{}),
 	}
+	// initialize with empty DTO; daemon should set a real one shortly
+	l.cfgDTO.Store(config.ConfigDTO{})
+	return l
+}
+
+// Allow daemon to update the DTO we piggyback
+func (l *Loop) SetConfigDTO(dto config.ConfigDTO) { l.cfgDTO.Store(dto) }
+func (l *Loop) getConfigDTO() (config.ConfigDTO, bool) {
+	v := l.cfgDTO.Load()
+	if v == nil {
+		return config.ConfigDTO{}, false
+	}
+	dto, ok := v.(config.ConfigDTO)
+	return dto, ok
 }
 
 // Run starts recv and send loops.
 func (l *Loop) Run(recvBuf int) {
-	// Separate gorountine for recv and send.
 	go l.recvLoop(recvBuf)
 	go l.pingLoop()
 }
+
 func (l *Loop) Close() { close(l.stop) }
 
 func (l *Loop) recvLoop(recvBuf int) {
 	buf := make([]byte, recvBuf)
 	for {
-		n, from, err := l.Net.Read(buf)
+		select {
+		case <-l.stop:
+			return
+		default:
+		}
+
+		n, from, err := l.Net.Read(buf) // keeping a note of 'from' for replies
 		if err != nil {
 			log.Println("read error in pingack recv loop:", err)
 			return
 		}
-		// simulate packet drop on recv side based on DropRateRecv
 		if l.shouldDrop() {
 			continue
 		}
@@ -68,32 +92,38 @@ func (l *Loop) recvLoop(recvBuf int) {
 			continue
 		}
 
+		// apply incoming config if present
+		if msg.Cfg != nil && l.OnConfig != nil {
+			l.OnConfig(*msg.Cfg)
+		}
+
 		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
 		case wire.MsgPing:
-			// Merge sender's view then reply ACK (echo nonce).
+			// merge sender's view then reply ACK (echo nonce)
+			l.St.MergeFullList(withTS)
 
-			l.St.MergeFullList(withTS)           // Updating membership list
-			membershipList, _ := l.St.Snapshot() // Taking a snapshot of updated membership list for further dissemination
+			// prepare reply with our current view and piggyback config
+			membershipList, _ := l.St.Snapshot()
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
-
 			reply := wire.Message{
 				Type:  wire.MsgAck,
 				Nonce: msg.Nonce,
 				List:  withoutTS,
 			}
-			b, _ := wire.EncodeMessage(reply)
-			_ = l.Net.WriteTo(b, from)
+			if dto, ok := l.getConfigDTO(); ok {
+				reply.Cfg = &dto
+			}
+			if b, err := wire.EncodeMessage(reply); err == nil {
+				_ = l.Net.WriteTo(b, from)
+			}
 
 		case wire.MsgAck:
-			// Complete inflight ping, merge peer's view.
 			_ = l.inflight.Done(msg.Nonce)
 			l.St.MergeFullList(withTS)
 
-		// TODO: How to handle protocol change - accept a special message to change the protocol?
-		// TODO: Keep this message type as a case or not?
 		case wire.MsgGossip:
-			// If mixing protocols, accept gossip too.
+			// accept gossip too if mixed protocols
 			l.St.MergeFullList(withTS)
 		}
 	}
@@ -102,50 +132,44 @@ func (l *Loop) recvLoop(recvBuf int) {
 func (l *Loop) pingLoop() {
 	ticker := time.NewTicker(l.PingEvery)
 	defer ticker.Stop()
-
-	// Optional: separate ticker to reap timeouts.
-	// var reap *time.Ticker
-	// if l.AckTimeout > 0 {
-	// 	reap = time.NewTicker(l.AckTimeout / 2)
-	// 	defer reap.Stop()
-	// }
-
 	for {
 		select {
 		case <-l.stop:
 			return
-
 		case <-ticker.C:
-			// Send a ping to one (or fanout) peers.
-			peer := common.NextPeer(l.Peers)
-			if peer == "" {
-				continue
-			}
-			to := common.MustResolve(peer)
-			if to == nil {
-				continue
-			}
 
-			membership, _ := l.St.Snapshot()
-			withoutTS := l.St.ConvertToWithoutTimestamps(membership)
+			membershipList, selfID := l.St.Snapshot()
+			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
+			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
+
+			if len(peers) == 0 {
+				continue
+			}
+			perm := rand.Perm(len(peers))
+			k := l.PingFanout
+			if k > len(perm) {
+				k = len(perm)
+			}
 
 			nonce := rand.Uint64()
-			ping := wire.Message{
-				Type:  wire.MsgPing,
-				Nonce: nonce,
-				List:  withoutTS,
-			}
-			if b, err := wire.EncodeMessage(ping); err == nil {
-				_ = l.Net.WriteTo(b, to)
-				l.inflight.Add(nonce, l.AckTimeout)
+			ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
+			// piggyback latest config on normal ping
+			if dto, ok := l.getConfigDTO(); ok {
+				ping.Cfg = &dto
 			}
 
-			// case <-reap.C:
-			// 	// Reap expired nonces (if you enabled the ticker above).
-			// 	now := time.Now()
-			// 	for _, n := range l.inflight.Expired(now) {
-			// 		// mark suspect / take action
-			// 	}
+			b, err := wire.EncodeMessage(ping)
+			if err != nil {
+				continue
+			}
+			for i := 0; i < k; i++ {
+				to, err := net.ResolveUDPAddr("udp", peers[perm[i]])
+				if err != nil {
+					continue
+				}
+				_ = l.Net.WriteTo(b, to)
+			}
+
 		}
 	}
 }

@@ -1,43 +1,64 @@
+// pkg/protocol/gossip/loop.go
 package gossip
 
 import (
-	"math/rand"
-	"net"
-	"time"
-
+	"dgm-g33/pkg/config"
+	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/transport"
 	"dgm-g33/pkg/wire"
+	"log"
+	"math/rand"
+	"net"
+	"sync/atomic"
+	"time"
 )
 
 type Loop struct {
-	St    *store.Store
-	Net   *transport.UDP
-	Peers []string
+	St  *store.Store
+	Net *transport.UDP
 
-	Fanout int
-	Period time.Duration
+	// timings
+	GossipPeriod time.Duration
+	GossipFanout int
 
 	DropRateRecv float64
 
 	stop chan struct{}
+
+	// last config to piggyback + callback to apply inbound configs
+	cfgDTO   atomic.Value // stores config.ConfigDTO
+	OnConfig func(config.ConfigDTO)
 }
 
-func New(st *store.Store, net *transport.UDP, peers []string, period time.Duration, fanout int) *Loop {
-	return &Loop{
-		St:     st,
-		Net:    net,
-		Peers:  peers,
-		Fanout: fanout,
-		Period: period,
-		stop:   make(chan struct{}),
+func New(st *store.Store, net *transport.UDP, gossipPeriod time.Duration, gossipFanout int) *Loop {
+	l := &Loop{
+		St:           st,
+		Net:          net,
+		GossipFanout: gossipFanout,
+		GossipPeriod: gossipPeriod,
+		stop:         make(chan struct{}),
 	}
+	// initialize with empty DTO; daemon should set a real one shortly
+	l.cfgDTO.Store(config.ConfigDTO{})
+	return l
 }
 
+// Allow daemon to update the DTO we piggyback
+func (l *Loop) SetConfigDTO(dto config.ConfigDTO) { l.cfgDTO.Store(dto) }
+func (l *Loop) getConfigDTO() (config.ConfigDTO, bool) {
+	v := l.cfgDTO.Load()
+	if v == nil {
+		return config.ConfigDTO{}, false
+	}
+	dto, ok := v.(config.ConfigDTO)
+	return dto, ok
+}
+
+// Run starts recv and send loops.
 func (l *Loop) Run(recvBuf int) {
-	// Separate goroutine for recv and send loops
 	go l.recvLoop(recvBuf)
-	go l.txLoop()
+	go l.gossipLoop()
 }
 
 func (l *Loop) Close() { close(l.stop) }
@@ -50,54 +71,78 @@ func (l *Loop) recvLoop(recvBuf int) {
 			return
 		default:
 		}
+
 		n, _, err := l.Net.Read(buf)
 		if err != nil {
+			log.Println("read error in gossip recv loop:", err)
 			return
 		}
-		if l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv {
+		if l.shouldDrop() {
 			continue
 		}
+
 		msg, err := wire.DecodeMessage(buf[:n])
-		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		if err != nil {
+			log.Println("decode error in gossip recv loop:", err)
 			continue
 		}
+
+		// apply incoming config if present
+		if msg.Cfg != nil && l.OnConfig != nil {
+			l.OnConfig(*msg.Cfg)
+		}
+
+		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
-		case wire.MsgGossip, wire.MsgPing, wire.MsgAck:
+		case wire.MsgGossip, wire.MsgPing, wire.MsgAck: // accepts ping/ack to handle incoming messages during protocol switch
 			l.St.MergeFullList(withTS)
 		}
 	}
 }
 
-func (l *Loop) txLoop() {
-	t := time.NewTicker(l.Period)
-	defer t.Stop()
+func (l *Loop) gossipLoop() {
+	ticker := time.NewTicker(l.GossipPeriod)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-l.stop:
 			return
-		case <-t.C:
-		}
-		if len(l.Peers) == 0 {
-			continue
-		}
-		perm := rand.Perm(len(l.Peers))
-		k := l.Fanout
-		if k > len(perm) {
-			k = len(perm)
-		}
+		case <-ticker.C:
 
-		membershipList, _ := l.St.Snapshot()
-		withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
+			membershipList, selfID := l.St.Snapshot()
+			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
+			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
-		msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
-		b, _ := wire.EncodeMessage(msg)
-		for i := 0; i < k; i++ {
-			to, err := net.ResolveUDPAddr("udp", l.Peers[perm[i]])
+			if len(peers) == 0 {
+				continue
+			}
+			perm := rand.Perm(len(peers))
+			k := l.GossipFanout
+			if k > len(perm) {
+				k = len(perm)
+			}
+
+			msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
+			// piggyback latest config on normal gossip
+			if dto, ok := l.getConfigDTO(); ok {
+				msg.Cfg = &dto
+			}
+
+			b, err := wire.EncodeMessage(msg)
 			if err != nil {
 				continue
 			}
-			_ = l.Net.WriteTo(b, to)
+			for i := 0; i < k; i++ {
+				to, err := net.ResolveUDPAddr("udp", peers[perm[i]])
+				if err != nil {
+					continue
+				}
+				_ = l.Net.WriteTo(b, to)
+			}
 		}
 	}
+}
+
+func (l *Loop) shouldDrop() bool {
+	return l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv
 }

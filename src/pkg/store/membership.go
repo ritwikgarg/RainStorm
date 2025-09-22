@@ -118,7 +118,7 @@ func (s *Store) ConvertFromWithoutTimestamps(in []MemberEntryWithoutTimestamp) [
 
 // Snapshot returns a deep copy of the full membership list and the current version.
 // Use this to send the entire list over the wire.
-func (s *Store) Snapshot() (list []MemberEntry, version uint64) {
+func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	// log.Print(("Store version: "), s.version, "\n")
@@ -128,7 +128,7 @@ func (s *Store) Snapshot() (list []MemberEntry, version uint64) {
 		// log.Print(("Entry: "), *entry, "\n")
 		list = append(list, *entry) // dereferencing pointer to copy value
 	}
-	return list, s.version
+	return list, s.selfID
 }
 
 func (s *Store) SelfID() nodeid.NodeID {
@@ -328,6 +328,7 @@ func (s *Store) MergeFullList(incomingList []MemberEntry) {
 	for _, incomingEntry := range incomingList {
 		s.updateMemberEntry(incomingEntry)
 	}
+
 }
 
 // // -------------------- Full-list wire helpers -------------------

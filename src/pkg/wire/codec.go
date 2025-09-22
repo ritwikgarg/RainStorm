@@ -15,12 +15,10 @@ const (
 )
 
 type Message struct {
-	Type   MsgType                             `json:"type"`
-	Nonce  uint64                              `json:"nonce,omitempty"`
-	List   []store.MemberEntryWithoutTimestamp `json:"list"`
-	Config config.Config
-
-	// Optional: ConfigVersion uint64 `json:"cfg_ver,omitempty"`
+	Type  MsgType                             `json:"type"`
+	Nonce uint64                              `json:"nonce,omitempty"`
+	List  []store.MemberEntryWithoutTimestamp `json:"list"`
+	Cfg   *config.ConfigDTO                   `json:"cfg,omitempty"`
 }
 
 func EncodeMessage(m Message) ([]byte, error) {
