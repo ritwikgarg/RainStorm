@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"dgm-g33/pkg/config"
 	"dgm-g33/pkg/store"
 	"encoding/json"
 )
@@ -14,9 +15,11 @@ const (
 )
 
 type Message struct {
-	Type  MsgType                             `json:"type"`
-	Nonce uint64                              `json:"nonce,omitempty"`
-	List  []store.MemberEntryWithoutTimestamp `json:"list"`
+	Type   MsgType                             `json:"type"`
+	Nonce  uint64                              `json:"nonce,omitempty"`
+	List   []store.MemberEntryWithoutTimestamp `json:"list"`
+	Config config.Config
+
 	// Optional: ConfigVersion uint64 `json:"cfg_ver,omitempty"`
 }
 
