@@ -67,7 +67,7 @@ func Run(cfg config.Config) (*Daemon, error) {
 	// Start the selected protocol
 	d.startProtocol(cfg)
 
-	// Admin HTTP for runtime tweaks
+	// Admin HTTP for runtime tweaks (also running on a separate goroutine)
 	go d.adminHTTP(cfg.AdminHTTP)
 
 	return d, nil
@@ -108,6 +108,7 @@ func (d *Daemon) adminHTTP(addr string) {
 		PingEvery    *time.Duration `json:"ping_every,omitempty"`
 		GossipPeriod *time.Duration `json:"gossip_period,omitempty"`
 		GossipFanout *int           `json:"gossip_fanout,omitempty"`
+		// TODO: Add PingFanout, TSuspect, TFail, TCleanup
 	}
 
 	http.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {

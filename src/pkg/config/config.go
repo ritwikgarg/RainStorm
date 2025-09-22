@@ -15,12 +15,12 @@ const (
 	ModeGossip  Mode = "gossip"
 )
 
+// Identity / networking
 type Config struct {
-	// Identity / networking
 	SelfAddr   string   `json:"self_addr"`  // "ip:port" we advertise
 	BindAddr   string   `json:"bind_addr"`  // "ip:port" we bind UDP on
 	Peers      []string `json:"peers"`      // peer addresses ("ip:port")
-	Introducer string   `json:"introducer"` // optional; unused in this snippet
+	Introducer string   `json:"introducer"` // TODO: Enforce either is-introducer or introducer flag
 
 	// Protocol
 	Mode Mode `json:"mode"` // pingack | gossip
@@ -35,11 +35,11 @@ type Config struct {
 	GossipFanout int           `json:"gossip_fanout"`
 
 	// Detection timers
-	TSuspect time.Duration `json:"t_suspect"`
+	TSuspect time.Duration `json:"t_suspect"` // TODO: Figure out what should be datatype fo timers (int or string or time.Duration)
 	TFail    time.Duration `json:"t_fail"`
 	TCleanup time.Duration `json:"t_cleanup"`
 
-	// Testing / chaos
+	// Testing
 	DropRateRecv float64 `json:"drop_rate_recv"`
 
 	// Admin
@@ -48,9 +48,9 @@ type Config struct {
 
 func Defaults() Config {
 	return Config{
-		SelfAddr:     "127.0.0.1:5000",
+		SelfAddr:     "127.0.0.1:5000", // TODO: SelfAddr must be Domain name of current machine (Check if it is able to map its own Domain Name to IP)
 		BindAddr:     "0.0.0.0:5000",
-		Peers:        nil,
+		Peers:        nil, // TODO: Peers must be Domain name of all 9 VM's except itself
 		Mode:         ModePingAck,
 		PingEvery:    500 * time.Millisecond,
 		AckTimeout:   250 * time.Millisecond,
@@ -81,6 +81,7 @@ func LoadFromFlags() (Config, error) {
 	flag.DurationVar(&def.TFail, "t-fail", def.TFail, "fail after suspect/no updates")
 	flag.DurationVar(&def.TCleanup, "t-cleanup", def.TCleanup, "delete after failed/left")
 	flag.Float64Var(&def.DropRateRecv, "drop-recv", def.DropRateRecv, "receiver drop rate [0..1]")
+	// TODO: Add PingFanout, Introducer, Is-Introducer
 	flag.Parse()
 
 	if cfgPath != "" {

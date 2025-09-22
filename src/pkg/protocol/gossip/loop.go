@@ -35,7 +35,7 @@ func New(st *store.Store, net *transport.UDP, peers []string, period time.Durati
 }
 
 func (l *Loop) Run(recvBuf int) {
-	// Separate loops for recv and send loops
+	// Separate goroutine for recv and send loops
 	go l.recvLoop(recvBuf)
 	go l.txLoop()
 }
