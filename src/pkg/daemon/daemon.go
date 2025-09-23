@@ -109,9 +109,10 @@ func (d *Daemon) stopGossip() {
 func (d *Daemon) applyRuntime(prev, next config.Config) {
 	// Suspicion thresholds
 	if d.sm != nil {
-		d.sm.TSuspect = next.TSuspect
-		d.sm.TFail = next.TFail
-		d.sm.TCleanup = next.TCleanup
+		d.sm.Reconfigure(next.TSuspect, next.TFail, next.TCleanup)
+		//d.sm.TSuspect = next.TSuspect
+		//d.sm.TFail = next.TFail
+		//d.sm.TCleanup = next.TCleanup
 	}
 
 	modeChanged := prev.Mode != next.Mode

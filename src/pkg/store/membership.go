@@ -330,28 +330,3 @@ func (s *Store) MergeFullList(incomingList []MemberEntry) {
 	}
 
 }
-
-// // -------------------- Full-list wire helpers -------------------
-// //
-// // Since you’re sending the full list (not deltas), add encode/decode helpers
-// // here or in pkg/wire to serialize the entire membership list.
-// //
-// // Keep MTU in mind if you send over UDP—chunk/segment if needed.
-
-// type FullList struct {
-// 	Version uint64
-// 	Entries []MemberEntry
-// }
-
-// // EncodeFull marshals the full list for the wire (choose msgpack/protobuf/json).
-// func (s *Store) EncodeFull() ([]byte, error) {
-// 	// TODO: Snapshot(); encode; return bytes
-// 	return nil, nil
-// }
-
-// // DecodeAndReplace replaces the current table with the provided full list,
-// // applying conflict rules vs. local self if necessary. Bumps version.
-// func (s *Store) DecodeAndReplace(b []byte) error {
-// 	// TODO: decode FullList; replace state; bump version
-// 	return nil
-// }
