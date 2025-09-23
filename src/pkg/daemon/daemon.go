@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -169,20 +170,26 @@ func (d *Daemon) adminHTTP(addr string) {
 	// GET returns the DTO (cluster knobs only)
 	http.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
 		d.cfgMu.RLock()
-		dto := d.cfg.ToDTO()
+		cfg := d.cfg // sending entire config object
 		d.cfgMu.RUnlock()
-		_ = json.NewEncoder(w).Encode(dto)
+		_ = json.NewEncoder(w).Encode(cfg)
 	})
 
 	// SET applies local (CLI) updates:
 	// bump version locally and rely on loops to piggyback this DTO
-	// on their next normal send—no immediate announce.
+	// on their next pingack/gossip.
 	http.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
-		var dto config.ConfigDTO
-		if err := json.NewDecoder(r.Body).Decode(&dto); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		dto, err := loadConfig("config.json")
+		if err != nil {
+			http.Error(w, "failed to load config: "+err.Error(), http.StatusInternalServerError)
+			log.Printf("admin /set: failed to load config: %v", err)
 			return
 		}
+		//var dto config.ConfigDTO
+		//if err := json.NewDecoder(r.Body).Decode(&dto); err != nil {
+		//	http.Error(w, err.Error(), http.StatusBadRequest)
+		//	return
+		//}
 
 		d.cfgMu.Lock()
 		prev := d.cfg
@@ -196,9 +203,8 @@ func (d *Daemon) adminHTTP(addr string) {
 		}
 		if changed {
 			d.applyRuntime(prev, next)
-			// No "announce now" — loops carry next.ToDTO() on the next scheduled ping/gossip.
 		}
-		_ = json.NewEncoder(w).Encode(next.ToDTO())
+		_ = json.NewEncoder(w).Encode(next)
 	})
 
 	log.Printf("admin http listening on %s", addr)
@@ -214,4 +220,16 @@ func (d *Daemon) Close() {
 	if d.net != nil {
 		_ = d.net.Close()
 	}
+}
+
+func loadConfig(path string) (config.ConfigDTO, error) {
+	var dto config.ConfigDTO
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return dto, err
+	}
+	if err := json.Unmarshal(data, &dto); err != nil {
+		return dto, err
+	}
+	return dto, nil
 }

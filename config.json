@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "mode": "gossip",
+  "ping_every": "500ms",
+  "ack_timeout": "250ms",
+  "ping_fanout": 1,
+  "gossip_period": "500ms",
+  "gossip_fanout": 3,
+  "t_suspect": "3000ms",
+  "t_fail": "5000ms",
+  "t_cleanup": "60000ms",
+  "drop_rate_recv": 0.0
+}

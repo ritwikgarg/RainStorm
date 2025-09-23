@@ -60,15 +60,15 @@ func Defaults() Config {
 	return Config{
 		// propagated
 		Version:      1,
-		Mode:         ModePingAck,
+		Mode:         ModeGossip,
 		PingEvery:    500 * time.Millisecond,
 		AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
 		GossipPeriod: 500 * time.Millisecond,
 		GossipFanout: 3,
-		TSuspect:     3 * time.Second,
-		TFail:        5 * time.Second,
-		TCleanup:     60 * time.Second,
+		TSuspect:     3 * time.Millisecond,
+		TFail:        5 * time.Millisecond,
+		TCleanup:     60 * time.Millisecond,
 		DropRateRecv: 0.0,
 
 		// local bootstrap
