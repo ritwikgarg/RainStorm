@@ -122,8 +122,9 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 			d.startProtocol(next)
 		} else {
 			// live-tune ping/ack
-			d.loopPA.DropRateRecv = next.DropRateRecv
-			d.loopPA.PingEvery = next.PingEvery
+			d.loopPA.Reconfigure(next)
+			//d.loopPA.DropRateRecv = next.DropRateRecv
+			//d.loopPA.PingEvery = next.PingEvery
 			// If your ping loop uses AckTimeout internally, wire it through the loop too.
 		}
 	case config.ModeGossip:
@@ -131,9 +132,10 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 			d.startProtocol(next)
 		} else {
 			// live-tune gossip
-			d.loopGo.DropRateRecv = next.DropRateRecv
-			d.loopGo.GossipPeriod = next.GossipPeriod
-			d.loopGo.GossipFanout = next.GossipFanout
+			d.loopGo.Reconfigure(next)
+			//d.loopGo.DropRateRecv = next.DropRateRecv
+			//d.loopGo.GossipPeriod = next.GossipPeriod
+			//d.loopGo.GossipFanout = next.GossipFanout
 		}
 	}
 

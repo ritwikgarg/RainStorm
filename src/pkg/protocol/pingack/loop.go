@@ -10,11 +10,13 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 type Loop struct {
+	mu  sync.RWMutex
 	St  *store.Store
 	Net *transport.UDP
 
@@ -176,4 +178,13 @@ func (l *Loop) pingLoop() {
 
 func (l *Loop) shouldDrop() bool {
 	return l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv
+}
+
+func (l *Loop) Reconfigure(next config.Config) {
+	l.mu.Lock()
+	l.PingEvery = next.PingEvery
+	l.AckTimeout = next.AckTimeout
+	l.DropRateRecv = next.DropRateRecv
+	l.PingFanout = next.PingFanout
+	l.mu.Unlock()
 }

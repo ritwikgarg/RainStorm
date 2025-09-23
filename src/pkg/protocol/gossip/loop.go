@@ -10,11 +10,13 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 type Loop struct {
+	mu  sync.RWMutex
 	St  *store.Store
 	Net *transport.UDP
 
@@ -145,4 +147,12 @@ func (l *Loop) gossipLoop() {
 
 func (l *Loop) shouldDrop() bool {
 	return l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv
+}
+
+func (l *Loop) Reconfigure(next config.Config) {
+	l.mu.Lock()
+	l.GossipPeriod = next.GossipPeriod
+	l.GossipFanout = next.GossipFanout
+	l.DropRateRecv = next.DropRateRecv
+	l.mu.Unlock()
 }
