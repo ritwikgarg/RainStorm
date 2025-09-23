@@ -21,6 +21,15 @@ type Message struct {
 	Cfg   *config.ConfigDTO                   `json:"cfg,omitempty"`
 }
 
+type JoinRequest struct {
+	List []store.MemberEntryWithoutTimestamp `json:"list"`
+}
+
+type JoinResponse struct {
+	ConfigDTO config.ConfigDTO                    `json:"config"`
+	List      []store.MemberEntryWithoutTimestamp `json:"list"`
+}
+
 func EncodeMessage(m Message) ([]byte, error) {
 	return json.Marshal(m)
 }

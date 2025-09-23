@@ -8,15 +8,18 @@ import (
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/suspicion"
 	"dgm-g33/pkg/transport"
+	"dgm-g33/pkg/wire"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type Daemon struct {
@@ -58,6 +61,17 @@ func Run(cfg config.Config) (*Daemon, error) {
 		TCleanup: cfg.TCleanup,
 	}
 	go d.sm.Run()
+
+	// --------------------------------- INTRODUCER JOIN ---------------------------------
+	if cfg.IsIntroducer {
+		// Starting the introducer server in a separate goroutine so that it doesn't block the main thread
+		go d.startIntroducerServer(cfg.IntroducerBindAddr)
+	} else {
+		// Blocking the main thread until we successfully join the cluster
+		d.joinCluster(cfg.Introducer)
+	}
+
+	// -----------------------------------------------------------------------------------
 
 	// Start protocol according to current config
 	d.startProtocol(cfg)
@@ -209,6 +223,102 @@ func (d *Daemon) adminHTTP(addr string) {
 
 	log.Printf("admin http listening on %s", addr)
 	_ = http.ListenAndServe(addr, nil)
+}
+
+// introducer TCP server loop which accepts join requests
+func (d *Daemon) startIntroducerServer(addr string) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("failed to listen as introducer: %v", err)
+	}
+	log.Printf("introducer listening on %s", addr)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				log.Printf("accept error: %v", err)
+				continue
+			}
+			go d.handleJoin(conn) // handle each joiner in its own goroutine
+		}
+	}()
+}
+
+func (d *Daemon) handleJoin(conn net.Conn) {
+	defer conn.Close()
+
+	var req wire.JoinRequest
+	if err := json.NewDecoder(conn).Decode(&req); err != nil {
+		log.Printf("bad join request: %v", err)
+		return
+	}
+
+	withTS := d.st.ConvertFromWithoutTimestamps(req.List)
+
+	// merge membership list from joiner
+	d.st.MergeFullList(withTS)
+
+	// build response with introducer’s config + updated membership list
+	membership, _ := d.st.Snapshot()
+	withoutTS := d.st.ConvertToWithoutTimestamps(membership)
+
+	resp := wire.JoinResponse{
+		ConfigDTO: d.cfg.ToDTO(), // introducer’s config always wins
+		List:      withoutTS,
+	}
+
+	if err := json.NewEncoder(conn).Encode(&resp); err != nil {
+		log.Printf("failed to send join response: %v", err)
+	}
+}
+
+// joiner node TCP client loop which connects to introducer and sends join request
+func (d *Daemon) joinCluster(introducerAddr string) {
+	for {
+		conn, err := net.Dial("tcp", introducerAddr)
+		if err != nil {
+			log.Printf("failed to connect to introducer %s: %v, retrying...", introducerAddr, err)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+
+		// prepare request with our config + membership
+		membership, _ := d.st.Snapshot()
+		withoutTS := d.st.ConvertToWithoutTimestamps(membership)
+
+		req := wire.JoinRequest{
+			List: withoutTS,
+		}
+		if err := json.NewEncoder(conn).Encode(&req); err != nil {
+			log.Printf("failed to send join request: %v", err)
+			conn.Close()
+			continue
+		}
+
+		// wait for response
+		var resp wire.JoinResponse
+		if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+			log.Printf("failed to read join response: %v", err)
+			conn.Close()
+			continue
+		}
+
+		// apply config from introducer (ignore ours)
+		d.cfgMu.Lock()
+		_, err = d.cfg.ApplyRemote(resp.ConfigDTO)
+		d.cfgMu.Unlock()
+		if err != nil {
+			log.Printf("bad config from introducer: %v", err)
+		}
+
+		withTS := d.st.ConvertFromWithoutTimestamps(resp.List)
+		// merge membership list
+		d.st.MergeFullList(withTS)
+
+		conn.Close()
+		break // success, stop retrying
+	}
 }
 
 func (d *Daemon) Close() {

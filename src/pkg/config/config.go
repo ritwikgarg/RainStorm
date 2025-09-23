@@ -33,11 +33,12 @@ type Config struct {
 	DropRateRecv float64       `json:"drop_rate_recv"`
 
 	// Local bootstrap (not propagated)
-	SelfAddr     string `json:"self_addr"`     // UDP "ip:port"
-	BindAddr     string `json:"bind_addr"`     // UDP bind "ip:port"
-	Introducer   string `json:"introducer"`    // UDP introducer (optional)
-	IsIntroducer bool   `json:"is_introducer"` // true if this node is the first
-	AdminHTTP    string `json:"admin_http"`    // ":8080" or "ip:port"
+	SelfAddr           string `json:"self_addr"`                      // UDP "ip:port"
+	BindAddr           string `json:"bind_addr"`                      // UDP bind "ip:port"
+	IntroducerBindAddr string `json:"introducer_bind_addr,omitempty"` // introducer bind addr (optional, for NAT)
+	Introducer         string `json:"introducer"`                     // UDP introducer (optional)
+	IsIntroducer       bool   `json:"is_introducer"`                  // true if this node is the first
+	AdminHTTP          string `json:"admin_http"`                     // ":8080" or "ip:port"
 }
 
 // Network-facing DTO. Only the cluster knobs go over the wire.
@@ -72,11 +73,12 @@ func Defaults() Config {
 		DropRateRecv: 0.0,
 
 		// local bootstrap
-		SelfAddr:     "127.0.0.1:5000",
-		BindAddr:     "0.0.0.0:5000",
-		Introducer:   "",
-		IsIntroducer: false,
-		AdminHTTP:    ":8080",
+		SelfAddr:           "127.0.0.1:5000",
+		BindAddr:           "0.0.0.0:5000",
+		IntroducerBindAddr: "0.0.0.0:6000",
+		Introducer:         "",
+		IsIntroducer:       false,
+		AdminHTTP:          ":8080",
 	}
 }
 
