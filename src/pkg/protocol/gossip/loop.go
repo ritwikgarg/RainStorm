@@ -99,6 +99,7 @@ func (l *Loop) recvLoop(recvBuf int) {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck: // accepts ping/ack to handle incoming messages during protocol switch
 			l.St.MergeFullList(withTS)
 		}
+		printTable("received in gossip", l.St)
 	}
 }
 
@@ -125,6 +126,7 @@ func (l *Loop) gossipLoop() {
 
 			// Do the gossip work
 			membershipList, selfID := l.St.Snapshot()
+			printTable("going to gossip", l.St)
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
@@ -169,4 +171,20 @@ func (l *Loop) Reconfigure(next config.Config) {
 	l.GossipFanout = next.GossipFanout
 	l.DropRateRecv = next.DropRateRecv
 	l.mu.Unlock()
+}
+
+func printTable(tag string, st *store.Store) {
+	membershipList, _ := st.Snapshot()
+	list := membershipList
+	log.Printf("\n-----------------------------------------------------------------------")
+	log.Printf("\n== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
+	for _, m := range list {
+		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	}
+	if len(list) == 0 {
+		log.Println("  (empty)")
+	}
+	log.Printf("\n-----------------------------------------------------------------------\n")
+
 }

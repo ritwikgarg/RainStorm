@@ -241,7 +241,7 @@ func (s *Store) selfBumpIncarnation() {
 		entry.Incarnation++
 		entry.LastUpdate, entry.State = time.Now(), StateAlive // Refuting suspicion, mark self as Alive
 		s.version++
-		log.Print(("SelfBumpIncarnation: new incarnation: "), entry.Incarnation, "\n")
+		log.Print(("SelfBumpIncarnation: new incarnation: "), entry, "\n")
 	} else {
 		log.Print("Self entry not found \n")
 	}

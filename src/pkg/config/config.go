@@ -66,7 +66,7 @@ func Defaults() Config {
 		PingEvery:    500 * time.Millisecond,
 		AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
-		GossipPeriod: 10000 * time.Millisecond,
+		GossipPeriod: 12000 * time.Millisecond,
 		GossipFanout: 1,
 		TSuspect:     10000 * time.Millisecond,
 		TFail:        10000 * time.Millisecond,
