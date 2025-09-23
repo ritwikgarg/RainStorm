@@ -10,6 +10,8 @@ import (
 )
 
 func main() {
+	log.SetFlags(log.Lshortfile | log.Ltime)
+
 	cfg, err := config.LoadFromFlags()
 	if err != nil {
 		log.Fatal(err)

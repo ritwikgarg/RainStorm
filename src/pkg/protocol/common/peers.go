@@ -46,7 +46,7 @@ func ResolvePeersFromMemberList(list []store.MemberEntry, selfID nodeid.NodeID) 
 		if me.ID == selfID {
 			continue
 		}
-		peers = append(peers, fmt.Sprintf("%s:%d", me.ID.EP.EndpointToString()))
+		peers = append(peers, fmt.Sprintf("%s", me.ID.EP.EndpointToString()))
 	}
 	log.Printf("Resolved peers from member list: %v", peers)
 	return peers

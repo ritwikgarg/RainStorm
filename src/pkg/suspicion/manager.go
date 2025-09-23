@@ -20,7 +20,7 @@ func (m *Manager) Run() {
 	m.stop = make(chan struct{})
 
 	m.mu.RLock()
-	ticker := time.NewTicker(m.TSuspect / 3) // based on initial config
+	ticker := time.NewTicker(m.TSuspect / 100) // based on initial config
 	lastSuspect := m.TSuspect
 	m.mu.RUnlock()
 	defer ticker.Stop()

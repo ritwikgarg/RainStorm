@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -65,11 +66,11 @@ func Defaults() Config {
 		PingEvery:    500 * time.Millisecond,
 		AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
-		GossipPeriod: 500 * time.Millisecond,
+		GossipPeriod: 10000 * time.Millisecond,
 		GossipFanout: 1,
-		TSuspect:     3 * time.Millisecond,
-		TFail:        5 * time.Millisecond,
-		TCleanup:     60 * time.Millisecond,
+		TSuspect:     10000 * time.Millisecond,
+		TFail:        10000 * time.Millisecond,
+		TCleanup:     10000 * time.Millisecond,
 		DropRateRecv: 0.0,
 
 		// local bootstrap
@@ -86,6 +87,10 @@ func Defaults() Config {
 
 // ValidateLocalBootstrap: only local/identity bits.
 func ValidateLocalBootstrap(c *Config) error {
+	log.Printf("Validating local bootstrap: self=%q bind=%q introducer=%q is-introducer=%v admin=%q\n",
+		c.SelfAddr, c.BindAddr, c.Introducer, c.IsIntroducer, c.AdminHTTP)
+	// basic addr checks
+
 	if err := validateUDPAddr(c.SelfAddr); err != nil {
 		return fmt.Errorf("self addr: %w", err)
 	}
