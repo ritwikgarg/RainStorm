@@ -132,46 +132,62 @@ func (l *Loop) recvLoop(recvBuf int) {
 }
 
 func (l *Loop) pingLoop() {
+	l.mu.RLock()
 	ticker := time.NewTicker(l.PingEvery)
+	l.mu.RUnlock()
 	defer ticker.Stop()
+
+	lastPeriod := l.PingEvery
+
 	for {
 		select {
 		case <-l.stop:
 			return
+
 		case <-ticker.C:
+			// snapshot config under lock
+			l.mu.RLock()
+			period := l.PingEvery
+			fanout := l.PingFanout
+			//drop := l.DropRateRecv	//TODO
+			//ackTimeout := l.AckTimeout	//TODO
+			l.mu.RUnlock()
 
 			membershipList, selfID := l.St.Snapshot()
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
-			if len(peers) == 0 {
-				continue
-			}
-			perm := rand.Perm(len(peers))
-			k := l.PingFanout
-			if k > len(perm) {
-				k = len(perm)
-			}
-
-			nonce := rand.Uint64()
-			ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
-			// piggyback latest config on normal ping
-			if dto, ok := l.getConfigDTO(); ok {
-				ping.Cfg = &dto
-			}
-
-			b, err := wire.EncodeMessage(ping)
-			if err != nil {
-				continue
-			}
-			for i := 0; i < k; i++ {
-				to, err := net.ResolveUDPAddr("udp", peers[perm[i]])
-				if err != nil {
-					continue
+			if len(peers) > 0 {
+				perm := rand.Perm(len(peers))
+				k := fanout
+				if k > len(perm) {
+					k = len(perm)
 				}
-				_ = l.Net.WriteTo(b, to)
+
+				nonce := rand.Uint64()
+				ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
+				if dto, ok := l.getConfigDTO(); ok {
+					ping.Cfg = &dto
+				}
+
+				if b, err := wire.EncodeMessage(ping); err == nil {
+					for i := 0; i < k; i++ {
+						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
+							_ = l.Net.WriteTo(b, to)
+						}
+					}
+				}
+
+				// you can use ackTimeout with l.inflight to track response deadlines if needed
+				//_ = ackTimeout // placeholder if not used yet // TODO
 			}
 
+			// reset ticker if PingEvery changed
+			if period != lastPeriod {
+				ticker.Stop()
+				ticker = time.NewTicker(period)
+				lastPeriod = period
+			}
 		}
 	}
 }

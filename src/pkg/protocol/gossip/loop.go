@@ -103,43 +103,57 @@ func (l *Loop) recvLoop(recvBuf int) {
 }
 
 func (l *Loop) gossipLoop() {
+	l.mu.RLock()
 	ticker := time.NewTicker(l.GossipPeriod)
+	l.mu.RUnlock()
 	defer ticker.Stop()
+
+	lastPeriod := l.GossipPeriod
+
 	for {
 		select {
 		case <-l.stop:
 			return
-		case <-ticker.C:
 
+		case <-ticker.C:
+			// Snapshot config under read lock
+			l.mu.RLock()
+			period := l.GossipPeriod
+			fanout := l.GossipFanout
+			//drop := l.DropRateRecv //TODO
+			l.mu.RUnlock()
+
+			// Do the gossip work
 			membershipList, selfID := l.St.Snapshot()
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
-			if len(peers) == 0 {
-				continue
-			}
-			perm := rand.Perm(len(peers))
-			k := l.GossipFanout
-			if k > len(perm) {
-				k = len(perm)
-			}
-
-			msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
-			// piggyback latest config on normal gossip
-			if dto, ok := l.getConfigDTO(); ok {
-				msg.Cfg = &dto
-			}
-
-			b, err := wire.EncodeMessage(msg)
-			if err != nil {
-				continue
-			}
-			for i := 0; i < k; i++ {
-				to, err := net.ResolveUDPAddr("udp", peers[perm[i]])
-				if err != nil {
-					continue
+			if len(peers) > 0 {
+				perm := rand.Perm(len(peers))
+				k := fanout
+				if k > len(perm) {
+					k = len(perm)
 				}
-				_ = l.Net.WriteTo(b, to)
+
+				msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
+				if dto, ok := l.getConfigDTO(); ok {
+					msg.Cfg = &dto
+				}
+
+				if b, err := wire.EncodeMessage(msg); err == nil {
+					for i := 0; i < k; i++ {
+						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
+							_ = l.Net.WriteTo(b, to)
+						}
+					}
+				}
+			}
+
+			// Check if GossipPeriod changed → reset ticker
+			if period != lastPeriod {
+				ticker.Stop()
+				ticker = time.NewTicker(period)
+				lastPeriod = period
 			}
 		}
 	}
