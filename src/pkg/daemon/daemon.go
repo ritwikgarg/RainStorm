@@ -193,7 +193,7 @@ func (d *Daemon) adminHTTP(addr string) {
 	// bump version locally and rely on loops to piggyback this DTO
 	// on their next pingack/gossip.
 	http.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
-		dto, err := loadConfig("config.json")
+		dto, err := loadConfig("../../../config.json")
 		if err != nil {
 			http.Error(w, "failed to load config: "+err.Error(), http.StatusInternalServerError)
 			log.Printf("admin /set: failed to load config: %v", err)

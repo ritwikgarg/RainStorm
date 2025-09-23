@@ -66,14 +66,14 @@ func Defaults() Config {
 		AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
 		GossipPeriod: 500 * time.Millisecond,
-		GossipFanout: 3,
+		GossipFanout: 1,
 		TSuspect:     3 * time.Millisecond,
 		TFail:        5 * time.Millisecond,
 		TCleanup:     60 * time.Millisecond,
 		DropRateRecv: 0.0,
 
 		// local bootstrap
-		SelfAddr:           "127.0.0.1:5000",
+		SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
 		BindAddr:           "0.0.0.0:5000",
 		IntroducerBindAddr: "0.0.0.0:6000",
 		Introducer:         "",

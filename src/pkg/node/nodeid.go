@@ -56,12 +56,6 @@ var ErrParse = errors.New("nodeid: parse error")
 // New returns a NodeID for the given endpoint with the current time as boot version.
 func New(ep Endpoint) NodeID { return NodeID{EP: ep, TimeStamp: bootTimeNow()} }
 
-// WithBoot constructs a NodeID using a specific boot timestamp value (Unix nanos).
-// TODO: check if this function is needed
-// func WithBoot(ep Endpoint, unixTimeStamp uint64) NodeID {
-// 	return NodeID{EP: ep, TimeStamp: unixTimeStamp}
-// }
-
 // Compare orders NodeIDs by (TimeStamp asc, IP asc, Port asc).
 // For conflict resolution elsewhere, prefer the *newer* (greater TimeStamp).
 // Returns -1 if a<b, 0 if equal, +1 if a>b.
@@ -74,24 +68,16 @@ func Compare(a, b NodeID) int {
 	}
 	// TODO: Figure out if this is necessary
 	// Tie-break deterministically on endpoint
-	if c := compareAddr(a.EP.IP, b.EP.IP); c != 0 {
-		return c
-	}
-	if a.EP.Port < b.EP.Port {
-		return -1
-	}
-	if a.EP.Port > b.EP.Port {
-		return 1
-	}
+	//if c := compareAddr(a.EP.IP, b.EP.IP); c != 0 {
+	//	return c
+	//}
+	//if a.EP.Port < b.EP.Port {
+	//	return -1
+	//}
+	//if a.EP.Port > b.EP.Port {
+	//	return 1
+	//}
 	return 0
-}
-
-// Less reports whether a<b using Compare.
-func Less(a, b NodeID) bool { return Compare(a, b) < 0 }
-
-// Equal reports structural equality.
-func Equal(a, b NodeID) bool {
-	return a.TimeStamp == b.TimeStamp && a.EP.IP == b.EP.IP && a.EP.Port == b.EP.Port
 }
 
 // String renders "a.b.c.d:port@<unixTimeStamp>" (no incarnation).
