@@ -2,7 +2,6 @@
   "version": 1,
   "mode": "gossip",
   "ping_every": "500ms",
-  "ack_timeout": "250ms",
   "ping_fanout": 1,
   "gossip_period": "10000ms",
   "gossip_fanout": 3,

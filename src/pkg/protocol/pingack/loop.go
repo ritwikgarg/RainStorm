@@ -22,13 +22,13 @@ type Loop struct {
 
 	// timings
 	PingEvery  time.Duration
-	AckTimeout time.Duration
+	TSuspect   time.Duration
 	PingFanout int
 
 	DropRateRecv float64 // simulate receiver-side drop
 
 	// internal
-	inflight *common.Inflight
+	Inflight *common.Inflight
 	stop     chan struct{}
 
 	// latest config to piggyback (set by daemon) + callback to apply inbound configs
@@ -36,14 +36,14 @@ type Loop struct {
 	OnConfig func(config.ConfigDTO) // callback function to apply inbound config
 }
 
-func New(st *store.Store, net *transport.UDP, pingEvery, ackTimeout time.Duration, pingFanout int) *Loop {
+func New(st *store.Store, net *transport.UDP, pingEvery, tSuspect time.Duration, pingFanout int) *Loop {
 	l := &Loop{
 		St:         st,
 		Net:        net,
+		Inflight:   common.NewInflight(),
 		PingEvery:  pingEvery,
-		AckTimeout: ackTimeout,
 		PingFanout: pingFanout,
-		inflight:   common.NewInflight(),
+		TSuspect:   tSuspect,
 		stop:       make(chan struct{}),
 	}
 	// initialize with empty DTO; daemon should set a real one shortly
@@ -121,7 +121,7 @@ func (l *Loop) recvLoop(recvBuf int) {
 			}
 
 		case wire.MsgAck:
-			_ = l.inflight.Done(msg.Nonce)
+			_ = l.Inflight.Done(msg.Nonce)
 			l.St.MergeFullList(withTS)
 
 		case wire.MsgGossip:
@@ -149,6 +149,7 @@ func (l *Loop) pingLoop() {
 			l.mu.RLock()
 			period := l.PingEvery
 			fanout := l.PingFanout
+			tSuspect := l.TSuspect
 			//drop := l.DropRateRecv	//TODO
 			//ackTimeout := l.AckTimeout	//TODO
 			l.mu.RUnlock()
@@ -174,6 +175,7 @@ func (l *Loop) pingLoop() {
 					for i := 0; i < k; i++ {
 						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
 							_ = l.Net.WriteTo(b, to)
+							l.Inflight.Add(nonce, tSuspect)
 						}
 					}
 				}
@@ -199,7 +201,7 @@ func (l *Loop) shouldDrop() bool {
 func (l *Loop) Reconfigure(next config.Config) {
 	l.mu.Lock()
 	l.PingEvery = next.PingEvery
-	l.AckTimeout = next.AckTimeout
+	l.TSuspect = next.TSuspect
 	l.DropRateRecv = next.DropRateRecv
 	l.PingFanout = next.PingFanout
 	l.mu.Unlock()

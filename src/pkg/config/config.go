@@ -21,10 +21,10 @@ const (
 // Full, node-local config (bootstrap + cluster knobs).
 type Config struct {
 	// Cluster-wide (propagated)
-	Version      int           `json:"version"`
-	Mode         Mode          `json:"mode"`
-	PingEvery    time.Duration `json:"ping_every"`
-	AckTimeout   time.Duration `json:"ack_timeout"`
+	Version   int           `json:"version"`
+	Mode      Mode          `json:"mode"`
+	PingEvery time.Duration `json:"ping_every"`
+	//AckTimeout   time.Duration `json:"ack_timeout"`
 	PingFanout   int           `json:"ping_fanout"`
 	GossipPeriod time.Duration `json:"gossip_period"`
 	GossipFanout int           `json:"gossip_fanout"`
@@ -45,10 +45,10 @@ type Config struct {
 // Network-facing DTO. Only the cluster knobs go over the wire.
 // Pointers let us detect "field not present" vs "present with zero value".
 type ConfigDTO struct {
-	Version      *int     `json:"version,omitempty"`
-	Mode         *string  `json:"mode,omitempty"`
-	PingEvery    *string  `json:"ping_every,omitempty"`
-	AckTimeout   *string  `json:"ack_timeout,omitempty"`
+	Version   *int    `json:"version,omitempty"`
+	Mode      *string `json:"mode,omitempty"`
+	PingEvery *string `json:"ping_every,omitempty"`
+	//AckTimeout   *string  `json:"ack_timeout,omitempty"`
 	PingFanout   *int     `json:"ping_fanout,omitempty"`
 	GossipPeriod *string  `json:"gossip_period,omitempty"`
 	GossipFanout *int     `json:"gossip_fanout,omitempty"`
@@ -61,10 +61,10 @@ type ConfigDTO struct {
 func Defaults() Config {
 	return Config{
 		// propagated
-		Version:      1,
-		Mode:         ModeGossip,
-		PingEvery:    500 * time.Millisecond,
-		AckTimeout:   250 * time.Millisecond,
+		Version:   1,
+		Mode:      ModeGossip,
+		PingEvery: 500 * time.Millisecond,
+		//AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
 		GossipPeriod: 12000 * time.Millisecond,
 		GossipFanout: 1,
@@ -122,9 +122,6 @@ func ValidateClusterParams(c *Config) error {
 	if c.PingEvery <= 0 {
 		return errors.New("ping_every must be > 0")
 	}
-	if c.AckTimeout <= 0 {
-		return errors.New("ack_timeout must be > 0")
-	}
 	if c.PingFanout <= 0 {
 		return errors.New("ping_fanout must be > 0")
 	}
@@ -173,7 +170,6 @@ func LoadFromFlags() (Config, error) {
 	// cluster knobs (introducer or CLI changes)
 	mode := flag.String("mode", string(def.Mode), "protocol mode: pingack|gossip")
 	flag.DurationVar(&def.PingEvery, "ping-every", def.PingEvery, "ping period")
-	flag.DurationVar(&def.AckTimeout, "ack-timeout", def.AckTimeout, "ack timeout")
 	flag.IntVar(&def.PingFanout, "ping-fanout", def.PingFanout, "ping fanout")
 	flag.DurationVar(&def.GossipPeriod, "gossip-period", def.GossipPeriod, "gossip period")
 	flag.IntVar(&def.GossipFanout, "gossip-fanout", def.GossipFanout, "gossip fanout")
@@ -210,7 +206,6 @@ func (c Config) ToDTO() ConfigDTO {
 		Version:      ptrInt(c.Version),
 		Mode:         ptrStr(string(c.Mode)),
 		PingEvery:    ptrStr(c.PingEvery.String()),
-		AckTimeout:   ptrStr(c.AckTimeout.String()),
 		PingFanout:   ptrInt(c.PingFanout),
 		GossipPeriod: ptrStr(c.GossipPeriod.String()),
 		GossipFanout: ptrInt(c.GossipFanout),
@@ -254,12 +249,6 @@ func (c *Config) ApplyDTO(dto ConfigDTO) (bool, error) {
 	if dto.PingEvery != nil {
 		if next.PingEvery, err = time.ParseDuration(*dto.PingEvery); err != nil || next.PingEvery <= 0 {
 			return false, errors.New("invalid ping_every")
-		}
-		changed = true
-	}
-	if dto.AckTimeout != nil {
-		if next.AckTimeout, err = time.ParseDuration(*dto.AckTimeout); err != nil || next.AckTimeout <= 0 {
-			return false, errors.New("invalid ack_timeout")
 		}
 		changed = true
 	}

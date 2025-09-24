@@ -86,7 +86,7 @@ func (d *Daemon) startProtocol(cfg config.Config) {
 	switch cfg.Mode {
 	case config.ModePingAck:
 		d.stopGossip()
-		d.loopPA = pingack.New(d.st, d.net, cfg.PingEvery, cfg.AckTimeout, cfg.PingFanout)
+		d.loopPA = pingack.New(d.st, d.net, cfg.PingEvery, cfg.TSuspect, cfg.PingFanout)
 		d.loopPA.DropRateRecv = cfg.DropRateRecv
 		// Wire config piggyback and inbound apply
 		d.loopPA.SetConfigDTO(cfg.ToDTO())
