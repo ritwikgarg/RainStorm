@@ -21,10 +21,9 @@ const (
 // Full, node-local config (bootstrap + cluster knobs).
 type Config struct {
 	// Cluster-wide (propagated)
-	Version   int           `json:"version"`
-	Mode      Mode          `json:"mode"`
-	PingEvery time.Duration `json:"ping_every"`
-	//AckTimeout   time.Duration `json:"ack_timeout"`
+	Version      int           `json:"version"`
+	Mode         Mode          `json:"mode"`
+	PingEvery    time.Duration `json:"ping_every"`
 	PingFanout   int           `json:"ping_fanout"`
 	GossipPeriod time.Duration `json:"gossip_period"`
 	GossipFanout int           `json:"gossip_fanout"`
@@ -45,10 +44,9 @@ type Config struct {
 // Network-facing DTO. Only the cluster knobs go over the wire.
 // Pointers let us detect "field not present" vs "present with zero value".
 type ConfigDTO struct {
-	Version   *int    `json:"version,omitempty"`
-	Mode      *string `json:"mode,omitempty"`
-	PingEvery *string `json:"ping_every,omitempty"`
-	//AckTimeout   *string  `json:"ack_timeout,omitempty"`
+	Version      *int     `json:"version,omitempty"`
+	Mode         *string  `json:"mode,omitempty"`
+	PingEvery    *string  `json:"ping_every,omitempty"`
 	PingFanout   *int     `json:"ping_fanout,omitempty"`
 	GossipPeriod *string  `json:"gossip_period,omitempty"`
 	GossipFanout *int     `json:"gossip_fanout,omitempty"`
@@ -132,8 +130,8 @@ func ValidateClusterParams(c *Config) error {
 		return errors.New("gossip_fanout must be > 0")
 	}
 	// Timers monotonic
-	if c.TSuspect <= 0 {
-		return errors.New("t_suspect must be > 0")
+	if c.TSuspect < 0 {
+		return errors.New("t_suspect must be >= 0")
 	}
 	if c.TFail <= 0 {
 		return errors.New("t_fail must be > 0")

@@ -21,11 +21,10 @@ type Manager struct {
 func (m *Manager) Run() {
 	m.stop = make(chan struct{})
 
-	const divideFactor = 10
+	tickerInterval := 100 * time.Millisecond
 
 	m.mu.RLock()
-	ticker := time.NewTicker(m.TSuspect / divideFactor) // based on initial config
-	lastSuspect := m.TSuspect
+	ticker := time.NewTicker(tickerInterval) // based on initial config
 	m.mu.RUnlock()
 	defer ticker.Stop()
 
@@ -50,13 +49,6 @@ func (m *Manager) Run() {
 			if useTO && m.Inflight != nil {
 				m.reapInflight(now)
 			}
-
-			// If TSuspect changed, reset ticker to new value/divideFactor
-			if suspect != lastSuspect {
-				ticker.Stop()
-				ticker = time.NewTicker(suspect / divideFactor)
-				lastSuspect = suspect
-			}
 		}
 	}
 }
@@ -74,10 +66,15 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 
 		switch e.State {
 		case store.StateAlive:
-			if age >= tSuspect {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+			if tSuspect != 0 { // suspicion is enabled, if zero, means suspicion is disabled
+				if age >= tSuspect {
+					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+				}
+			} else { // suspicion disabled
+				if age >= tFail {
+					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+				}
 			}
-
 		case store.StateSuspect:
 			if age >= tFail {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
@@ -97,12 +94,22 @@ func (m *Manager) reapInflight(now time.Time) {
 	if len(exp) == 0 {
 		return
 	}
+
+	// Snapshot whether suspicion is disabled
+	m.mu.RLock()
+	suspicionDisabled := (m.TSuspect == 0)
+	m.mu.RUnlock()
+
 	// We have target addresses; find matching entries and mark Suspect.
 	entries, _ := m.St.Snapshot()
 	for _, rec := range exp {
 		for _, e := range entries {
 			if (e.ID.EP.EndpointToString() == rec.Addr) && (e.State == store.StateAlive) {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+				if suspicionDisabled {
+					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+				} else {
+					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+				}
 				break
 			}
 		}
