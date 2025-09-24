@@ -9,6 +9,7 @@ import (
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/suspicion"
 	"dgm-g33/pkg/transport"
+	colors "dgm-g33/pkg/utils"
 	"dgm-g33/pkg/wire"
 	"encoding/json"
 	"fmt"
@@ -131,6 +132,10 @@ func (d *Daemon) stopGossip() {
 // applyRuntime pushes updated knobs into running components and restarts loops if the mode changed.
 // It also refreshes each loop's cached ConfigDTO so the next normal send carries the latest config.
 func (d *Daemon) applyRuntime(prev, next config.Config) {
+
+	// Log the diff first
+	logConfigDiff(prev, next)
+
 	modeChanged := prev.Mode != next.Mode
 
 	switch next.Mode {
@@ -181,6 +186,7 @@ func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
 	if err != nil || !changed {
 		return
 	}
+	log.Printf(colors.Cyan+"received config change from wire: version %d"+colors.Reset, next.Version)
 	d.applyRuntime(prev, next)
 }
 
@@ -197,17 +203,12 @@ func (d *Daemon) adminHTTP(addr string) {
 	// bump version locally and rely on loops to piggyback this DTO
 	// on their next pingack/gossip.
 	http.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
-		dto, err := loadConfig("../../../config.json")
+		dto, err := loadConfig("../../../config.json") //TODO: change path as needed
 		if err != nil {
 			http.Error(w, "failed to load config: "+err.Error(), http.StatusInternalServerError)
 			log.Printf("admin /set: failed to load config: %v", err)
 			return
 		}
-		//var dto config.ConfigDTO
-		//if err := json.NewDecoder(r.Body).Decode(&dto); err != nil {
-		//	http.Error(w, err.Error(), http.StatusBadRequest)
-		//	return
-		//}
 
 		d.cfgMu.Lock()
 		prev := d.cfg
@@ -220,6 +221,7 @@ func (d *Daemon) adminHTTP(addr string) {
 			return
 		}
 		if changed {
+			log.Printf(colors.Cyan+"received config change from HTTPServer: version %d"+colors.Reset, next.Version)
 			d.applyRuntime(prev, next)
 		}
 		_ = json.NewEncoder(w).Encode(next)
@@ -261,7 +263,7 @@ func (d *Daemon) handleJoin(conn net.Conn) {
 	withTS := d.st.ConvertFromWithoutTimestamps(req.List)
 
 	// merge membership list from joiner
-	d.st.MergeFullList(withTS)
+	d.st.MergeFullList(withTS, "daemon join request - introducer")
 
 	// build response with introducer’s config + updated membership list
 	membership, _ := d.st.Snapshot()
@@ -318,7 +320,7 @@ func (d *Daemon) joinCluster(introducerAddr string) {
 
 		withTS := d.st.ConvertFromWithoutTimestamps(resp.List)
 		// merge membership list
-		d.st.MergeFullList(withTS)
+		d.st.MergeFullList(withTS, "daemon join response - new node")
 
 		conn.Close()
 		break // success, stop retrying

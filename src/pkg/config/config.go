@@ -44,27 +44,28 @@ type Config struct {
 // Network-facing DTO. Only the cluster knobs go over the wire.
 // Pointers let us detect "field not present" vs "present with zero value".
 type ConfigDTO struct {
-	Version      *int     `json:"version,omitempty"`
-	Mode         *string  `json:"mode,omitempty"`
-	PingEvery    *string  `json:"ping_every,omitempty"`
-	PingFanout   *int     `json:"ping_fanout,omitempty"`
-	GossipPeriod *string  `json:"gossip_period,omitempty"`
-	GossipFanout *int     `json:"gossip_fanout,omitempty"`
-	TSuspect     *string  `json:"t_suspect,omitempty"`
-	TFail        *string  `json:"t_fail,omitempty"`
-	TCleanup     *string  `json:"t_cleanup,omitempty"`
-	DropRateRecv *float64 `json:"drop_rate_recv,omitempty"`
+	Version      int     `json:"version,omitempty"`
+	Mode         string  `json:"mode,omitempty"`
+	PingEvery    string  `json:"ping_every,omitempty"`
+	PingFanout   int     `json:"ping_fanout,omitempty"`
+	GossipPeriod string  `json:"gossip_period,omitempty"`
+	GossipFanout int     `json:"gossip_fanout,omitempty"`
+	TSuspect     string  `json:"t_suspect,omitempty"`
+	TFail        string  `json:"t_fail,omitempty"`
+	TCleanup     string  `json:"t_cleanup,omitempty"`
+	DropRateRecv float64 `json:"drop_rate_recv,omitempty"`
 }
 
 func Defaults() Config {
 	return Config{
 		// propagated
-		Version:   1,
-		Mode:      ModeGossip,
-		PingEvery: 500 * time.Millisecond,
+		Version: 1,
+		//Mode:      ModeGossip,
+		Mode:      ModePingAck,
+		PingEvery: 8000 * time.Millisecond,
 		//AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
-		GossipPeriod: 12000 * time.Millisecond,
+		GossipPeriod: 8000 * time.Millisecond,
 		GossipFanout: 1,
 		TSuspect:     10000 * time.Millisecond,
 		TFail:        10000 * time.Millisecond,
@@ -139,13 +140,6 @@ func ValidateClusterParams(c *Config) error {
 	if c.TCleanup <= 0 {
 		return errors.New("t_cleanup must be > 0")
 	}
-	// Normalize monotonic thresholds
-	if c.TFail < c.TSuspect {
-		c.TFail = c.TSuspect
-	}
-	if c.TCleanup < c.TFail {
-		c.TCleanup = c.TFail
-	}
 	// Drop rate clamp
 	if c.DropRateRecv < 0 || c.DropRateRecv > 1 {
 		return errors.New("drop_rate_recv must be in [0,1]")
@@ -171,7 +165,7 @@ func LoadFromFlags() (Config, error) {
 	flag.IntVar(&def.PingFanout, "ping-fanout", def.PingFanout, "ping fanout")
 	flag.DurationVar(&def.GossipPeriod, "gossip-period", def.GossipPeriod, "gossip period")
 	flag.IntVar(&def.GossipFanout, "gossip-fanout", def.GossipFanout, "gossip fanout")
-	flag.DurationVar(&def.TSuspect, "t-sus", def.TSuspect, "suspect after no alive for this")
+	flag.DurationVar(&def.TSuspect, "t-suspect", def.TSuspect, "suspect after no alive for this")
 	flag.DurationVar(&def.TFail, "t-fail", def.TFail, "fail after suspect/no updates")
 	flag.DurationVar(&def.TCleanup, "t-cleanup", def.TCleanup, "delete after failed/left")
 	flag.Float64Var(&def.DropRateRecv, "drop-recv", def.DropRateRecv, "receiver drop rate [0..1]")
@@ -201,110 +195,93 @@ func LoadFromFlags() (Config, error) {
 // ToDTO builds a DTO with ALL cluster knobs (good default for gossip/forward).
 func (c Config) ToDTO() ConfigDTO {
 	return ConfigDTO{
-		Version:      ptrInt(c.Version),
-		Mode:         ptrStr(string(c.Mode)),
-		PingEvery:    ptrStr(c.PingEvery.String()),
-		PingFanout:   ptrInt(c.PingFanout),
-		GossipPeriod: ptrStr(c.GossipPeriod.String()),
-		GossipFanout: ptrInt(c.GossipFanout),
-		TSuspect:     ptrStr(c.TSuspect.String()),
-		TFail:        ptrStr(c.TFail.String()),
-		TCleanup:     ptrStr(c.TCleanup.String()),
-		DropRateRecv: ptrF64(c.DropRateRecv),
+		Version:      c.Version,
+		Mode:         string(c.Mode),
+		PingEvery:    c.PingEvery.String(),
+		PingFanout:   c.PingFanout,
+		GossipPeriod: c.GossipPeriod.String(),
+		GossipFanout: c.GossipFanout,
+		TSuspect:     c.TSuspect.String(),
+		TFail:        c.TFail.String(),
+		TCleanup:     c.TCleanup.String(),
+		DropRateRecv: c.DropRateRecv,
 	}
 }
 
 // ApplyDTO merges the provided DTO into c (in-place) with version checks.
-// Returns (changed, error). If dto.Version is present, only apply if newer.
+// DTO is expected to be COMPLETE. Returns (changed, error).
 func (c *Config) ApplyDTO(dto ConfigDTO) (bool, error) {
 	next := *c
-	changed := false
 
-	// Version handling (optional in DTO, but recommended)
-	if dto.Version != nil {
-		if *dto.Version <= c.Version {
-			// ignore stale or equal; no error (idempotent)
-			return false, nil
-		}
-		next.Version = *dto.Version
-		changed = true
+	// Version handling (must be strictly newer to apply)
+	if dto.Version <= c.Version {
+		return false, nil
 	}
+	next.Version = dto.Version
 
-	// Mode
-	if dto.Mode != nil {
-		m := Mode(*dto.Mode)
-		if m != ModePingAck && m != ModeGossip {
-			return false, errors.New("invalid mode")
-		}
-		if next.Mode != m {
-			next.Mode = m
-			changed = true
-		}
+	// Mode (required)
+	if dto.Mode == "" {
+		return false, errors.New("mode missing")
 	}
+	m := Mode(dto.Mode)
+	if m != ModePingAck && m != ModeGossip {
+		return false, errors.New("invalid mode")
+	}
+	next.Mode = m
 
-	// Durations
+	// Durations (required; TSuspect may be "0s")
 	var err error
-	if dto.PingEvery != nil {
-		if next.PingEvery, err = time.ParseDuration(*dto.PingEvery); err != nil || next.PingEvery <= 0 {
-			return false, errors.New("invalid ping_every")
-		}
-		changed = true
+	if dto.PingEvery == "" {
+		return false, errors.New("ping_every missing")
 	}
-	if dto.GossipPeriod != nil {
-		if next.GossipPeriod, err = time.ParseDuration(*dto.GossipPeriod); err != nil || next.GossipPeriod <= 0 {
-			return false, errors.New("invalid gossip_period")
-		}
-		changed = true
-	}
-	if dto.TSuspect != nil {
-		if next.TSuspect, err = time.ParseDuration(*dto.TSuspect); err != nil || next.TSuspect <= 0 {
-			return false, errors.New("invalid t_suspect")
-		}
-		changed = true
-	}
-	if dto.TFail != nil {
-		if next.TFail, err = time.ParseDuration(*dto.TFail); err != nil || next.TFail <= 0 {
-			return false, errors.New("invalid t_fail")
-		}
-		changed = true
-	}
-	if dto.TCleanup != nil {
-		if next.TCleanup, err = time.ParseDuration(*dto.TCleanup); err != nil || next.TCleanup <= 0 {
-			return false, errors.New("invalid t_cleanup")
-		}
-		changed = true
+	if next.PingEvery, err = time.ParseDuration(dto.PingEvery); err != nil || next.PingEvery <= 0 {
+		return false, errors.New("invalid ping_every")
 	}
 
-	// Int knobs
-	if dto.PingFanout != nil {
-		if *dto.PingFanout <= 0 {
-			return false, errors.New("ping_fanout must be > 0")
-		}
-		if next.PingFanout != *dto.PingFanout {
-			next.PingFanout = *dto.PingFanout
-			changed = true
-		}
+	if dto.GossipPeriod == "" {
+		return false, errors.New("gossip_period missing")
 	}
-	if dto.GossipFanout != nil {
-		if *dto.GossipFanout <= 0 {
-			return false, errors.New("gossip_fanout must be > 0")
-		}
-		if next.GossipFanout != *dto.GossipFanout {
-			next.GossipFanout = *dto.GossipFanout
-			changed = true
-		}
+	if next.GossipPeriod, err = time.ParseDuration(dto.GossipPeriod); err != nil || next.GossipPeriod <= 0 {
+		return false, errors.New("invalid gossip_period")
 	}
 
-	// Float knobs
-	if dto.DropRateRecv != nil {
-		if *dto.DropRateRecv < 0 || *dto.DropRateRecv > 1 {
-			return false, errors.New("drop_rate_recv must be in [0,1]")
-		}
-		if next.DropRateRecv != *dto.DropRateRecv {
-			next.DropRateRecv = *dto.DropRateRecv
-			changed = true
-		}
+	if dto.TSuspect == "" {
+		return false, errors.New("t_suspect missing")
 	}
+	if next.TSuspect, err = time.ParseDuration(dto.TSuspect); err != nil || next.TSuspect < 0 {
+		return false, errors.New("invalid t_suspect")
+	}
+
+	if dto.TFail == "" {
+		return false, errors.New("t_fail missing")
+	}
+	if next.TFail, err = time.ParseDuration(dto.TFail); err != nil || next.TFail <= 0 {
+		return false, errors.New("invalid t_fail")
+	}
+
+	if dto.TCleanup == "" {
+		return false, errors.New("t_cleanup missing")
+	}
+	if next.TCleanup, err = time.ParseDuration(dto.TCleanup); err != nil || next.TCleanup <= 0 {
+		return false, errors.New("invalid t_cleanup")
+	}
+
+	// Int knobs (required)
+	if dto.PingFanout <= 0 {
+		return false, errors.New("ping_fanout must be > 0")
+	}
+	next.PingFanout = dto.PingFanout
+
+	if dto.GossipFanout <= 0 {
+		return false, errors.New("gossip_fanout must be > 0")
+	}
+	next.GossipFanout = dto.GossipFanout
+
+	// Float knob (required)
+	if dto.DropRateRecv < 0 || dto.DropRateRecv > 1 {
+		return false, errors.New("drop_rate_recv must be in [0,1]")
+	}
+	next.DropRateRecv = dto.DropRateRecv
 
 	// Centralized normalization/validation for cluster knobs
 	if err := ValidateClusterParams(&next); err != nil {
@@ -312,17 +289,11 @@ func (c *Config) ApplyDTO(dto ConfigDTO) (bool, error) {
 	}
 
 	// Commit
-	if changed {
-		*c = next
-	}
-	return changed, nil
+	*c = next
+	return true, nil
 }
 
 /* ------------------------------ helpers ---------------------------------- */
-
-func ptrStr(s string) *string   { return &s }
-func ptrInt(i int) *int         { return &i }
-func ptrF64(f float64) *float64 { return &f }
 
 func validateUDPAddr(addr string) error {
 	if addr == "" {
@@ -351,20 +322,16 @@ func validateAdminAddr(addr string) error {
 }
 
 // ApplyRemote applies a DTO that must come from the network.
-// Requires dto.Version and only accepts strictly newer versions (handled by ApplyDTO).
+// Since DTO is value-based, Version is always present; ApplyDTO enforces Version > current.
 func (c *Config) ApplyRemote(dto ConfigDTO) (bool, error) {
-	if dto.Version == nil {
-		return false, errors.New("remote config missing version")
-	}
 	return c.ApplyDTO(dto)
 }
 
 // BumpAndApplyLocal applies a DTO from local CLI/admin.
-// Ensures the version is bumped locally (current+1) if not provided/higher.
+// Ensures the version is bumped locally (current+1) if not strictly higher.
 func (c *Config) BumpAndApplyLocal(dto ConfigDTO) (bool, error) {
-	next := c.Version + 1
-	if dto.Version == nil || *dto.Version <= c.Version {
-		dto.Version = &next
+	if dto.Version <= c.Version {
+		dto.Version = c.Version + 1
 	}
 	return c.ApplyDTO(dto)
 }

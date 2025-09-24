@@ -7,6 +7,7 @@ import (
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/transport"
 	"dgm-g33/pkg/wire"
+	"fmt"
 	"log"
 	"math/rand"
 	"net"
@@ -97,9 +98,8 @@ func (l *Loop) recvLoop(recvBuf int) {
 		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck: // accepts ping/ack to handle incoming messages during protocol switch
-			l.St.MergeFullList(withTS)
+			l.St.MergeFullList(withTS, "gossip recv loop")
 		}
-		printTable("received in gossip", l.St)
 	}
 }
 
@@ -126,7 +126,6 @@ func (l *Loop) gossipLoop() {
 
 			// Do the gossip work
 			membershipList, selfID := l.St.Snapshot()
-			printTable("going to gossip", l.St)
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
@@ -144,6 +143,7 @@ func (l *Loop) gossipLoop() {
 
 				if b, err := wire.EncodeMessage(msg); err == nil {
 					for i := 0; i < k; i++ {
+						l.St.PrintTable(fmt.Sprint("going to gossip =>", peers[perm[i]]))
 						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
 							_ = l.Net.WriteTo(b, to)
 						}
@@ -171,20 +171,4 @@ func (l *Loop) Reconfigure(next config.Config) {
 	l.GossipFanout = next.GossipFanout
 	l.DropRateRecv = next.DropRateRecv
 	l.mu.Unlock()
-}
-
-func printTable(tag string, st *store.Store) {
-	membershipList, _ := st.Snapshot()
-	list := membershipList
-	log.Printf("\n-----------------------------------------------------------------------")
-	log.Printf("\n== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
-	for _, m := range list {
-		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
-			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
-	}
-	if len(list) == 0 {
-		log.Println("  (empty)")
-	}
-	log.Printf("\n-----------------------------------------------------------------------\n")
-
 }

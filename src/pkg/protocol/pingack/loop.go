@@ -7,6 +7,7 @@ import (
 	"dgm-g33/pkg/store"
 	"dgm-g33/pkg/transport"
 	"dgm-g33/pkg/wire"
+	"fmt"
 	"log"
 	"math/rand"
 	"net"
@@ -99,11 +100,12 @@ func (l *Loop) recvLoop(recvBuf int) {
 			l.OnConfig(*msg.Cfg)
 		}
 
+		// TODO: log who sent me ping or ack
 		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
 		case wire.MsgPing:
 			// merge sender's view then reply ACK (echo nonce)
-			l.St.MergeFullList(withTS)
+			l.St.MergeFullList(withTS, "pingack recv loop - before sending ack")
 
 			// prepare reply with our current view and piggyback config
 			membershipList, _ := l.St.Snapshot()
@@ -118,11 +120,11 @@ func (l *Loop) recvLoop(recvBuf int) {
 
 		case wire.MsgAck:
 			_ = l.Inflight.Done(msg.Nonce)
-			l.St.MergeFullList(withTS)
+			l.St.MergeFullList(withTS, "pingack recv loop - on receiving ack")
 
 		case wire.MsgGossip:
 			// accept gossip too if mixed protocols
-			l.St.MergeFullList(withTS)
+			l.St.MergeFullList(withTS, "pingack recv loop - on receiving gossip")
 		}
 	}
 }
@@ -167,6 +169,7 @@ func (l *Loop) pingLoop() {
 						ping.Cfg = &dto
 					}
 
+					l.St.PrintTable(fmt.Sprint("going to ping =>", addr))
 					if b, err := wire.EncodeMessage(ping); err == nil {
 						if to, err := net.ResolveUDPAddr("udp", addr); err == nil {
 							_ = l.Net.WriteTo(b, to)

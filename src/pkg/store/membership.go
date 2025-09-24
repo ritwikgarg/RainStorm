@@ -3,6 +3,8 @@ package store
 
 import (
 	nodeid "dgm-g33/pkg/node"
+	colors "dgm-g33/pkg/utils"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -195,8 +197,17 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 		entry.Incarnation = incomingIncNumber
 		if updateVersion {
 			s.version++
+
+			if state == StateSuspect {
+				log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+			} else if state == StateFailed {
+				log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+			} else if state == StateLeft {
+				log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+			} else {
+				log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+			}
 		}
-		log.Printf("Apply: %s updated existing entry: %+v\n", state.StateToString(), *entry)
 	} else {
 		log.Print("Entry not found \n")
 	}
@@ -214,7 +225,7 @@ func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 	if entry, ok := s.entries[lookupKey]; ok {
 		delete(s.entries, lookupKey)
 		s.version++
-		log.Print(("Entry deleted: "), *entry, "\n")
+		log.Print(colors.DarkRed+("Entry deleted: "), *entry, "\n"+colors.Reset)
 	} else {
 		log.Print("Entry not found \n")
 	}
@@ -241,7 +252,7 @@ func (s *Store) selfBumpIncarnation() {
 		entry.Incarnation++
 		entry.LastUpdate, entry.State = time.Now(), StateAlive // Refuting suspicion, mark self as Alive
 		s.version++
-		log.Print(("SelfBumpIncarnation: new incarnation: "), entry, "\n")
+		log.Print((colors.Pink + "SelfBumpIncarnation: new incarnation: "), entry, "\n"+colors.Reset)
 	} else {
 		log.Print("Self entry not found \n")
 	}
@@ -299,6 +310,11 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 					s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateSuspect, true)
 					return
 				case StateFailed:
+					if incomingMemberEntry.ID == s.selfID {
+						// If the incoming entry is for self, bump incarnation to refute suspicion
+						s.selfBumpIncarnation()
+						return
+					}
 					s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateFailed, true)
 					return
 				case StateLeft:
@@ -307,13 +323,13 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 				}
 				return
 			} else if (int(incomingMemberEntry.State) == int(existingEntry.State)) && (incomingMemberEntry.State == StateAlive) {
-				log.Printf("Received heartbeat for Alive entry: %+v\n", incomingMemberEntry)
+				log.Printf(colors.Green+"Received heartbeat for Alive entry: %+v\n"+colors.Reset, incomingMemberEntry)
 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateAlive, false) // No version bump for Alive->Alive (heartbeat)
 			}
 		}
 	} else {
 		// New entry, add it to the membership list
-		log.Print("New entry, adding to membership list", incomingMemberEntry, "\n")
+		log.Print(colors.Yellow+"New entry, adding to membership list", incomingMemberEntry, "\n"+colors.Reset)
 		incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++
@@ -322,11 +338,42 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 }
 
 // MergeFullList merges an incoming full membership list into the local store
-func (s *Store) MergeFullList(incomingList []MemberEntry) {
+func (s *Store) MergeFullList(incomingList []MemberEntry, from string) {
+	s.PrintMemberEntry(incomingList, fmt.Sprintf("Mem. Entry received before merge called from %s\n", from))
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, incomingEntry := range incomingList {
 		s.updateMemberEntry(incomingEntry)
 	}
+	s.mu.Unlock()
+	s.PrintTable(fmt.Sprintf("Mem. List after merge called from %s\n", from))
+}
+
+func (s *Store) PrintTable(tag string) {
+	membershipList, _ := s.Snapshot()
+	list := membershipList
+	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
+	for _, m := range list {
+		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	}
+	if len(list) == 0 {
+		log.Println("  (empty)")
+	}
+	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+
+}
+
+func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
+	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
+	for _, m := range list {
+		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	}
+	if len(list) == 0 {
+		log.Println("  (empty)")
+	}
+	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
 
 }
