@@ -1,26 +1,30 @@
 package suspicion
 
 import (
+	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/store"
 	"sync"
 	"time"
 )
 
 type Manager struct {
-	mu       sync.RWMutex // protects TSuspect, TFail, TCleanup
-	St       *store.Store
-	TSuspect time.Duration // time since last Alive before we mark Suspect
-	TFail    time.Duration // time since Suspect before we mark Failed
-	TCleanup time.Duration // time since Failed/Left before we delete
-
-	stop chan struct{}
+	mu             sync.RWMutex // protects TSuspect, TFail, TCleanup
+	St             *store.Store
+	TSuspect       time.Duration    // time since last Alive before we mark Suspect
+	TFail          time.Duration    // time since Suspect before we mark Failed
+	TCleanup       time.Duration    // time since Failed/Left before we delete
+	UsePingTimeout bool             // only handle inflight expirations in PingAck mode
+	Inflight       *common.Inflight // shared inflight (can be nil)
+	stop           chan struct{}
 }
 
 func (m *Manager) Run() {
 	m.stop = make(chan struct{})
 
+	const divideFactor = 10
+
 	m.mu.RLock()
-	ticker := time.NewTicker(m.TSuspect / 100) // based on initial config
+	ticker := time.NewTicker(m.TSuspect / divideFactor) // based on initial config
 	lastSuspect := m.TSuspect
 	m.mu.RUnlock()
 	defer ticker.Stop()
@@ -37,14 +41,20 @@ func (m *Manager) Run() {
 			suspect := m.TSuspect
 			fail := m.TFail
 			cleanup := m.TCleanup
+			useTO := m.UsePingTimeout
 			m.mu.RUnlock()
 
 			m.scanOnce(now, suspect, fail, cleanup)
 
-			// If TSuspect changed, reset ticker to new value/3
+			// also handle inflight ping timeouts (only in PingAck)
+			if useTO && m.Inflight != nil {
+				m.reapInflight(now)
+			}
+
+			// If TSuspect changed, reset ticker to new value/divideFactor
 			if suspect != lastSuspect {
 				ticker.Stop()
-				ticker = time.NewTicker(suspect / 3)
+				ticker = time.NewTicker(suspect / divideFactor)
 				lastSuspect = suspect
 			}
 		}
@@ -81,11 +91,30 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 	}
 }
 
+// reapInflight marks peers Suspect when their ping nonce expired (no ACK).
+func (m *Manager) reapInflight(now time.Time) {
+	exp := m.Inflight.Expired(now)
+	if len(exp) == 0 {
+		return
+	}
+	// We have target addresses; find matching entries and mark Suspect.
+	entries, _ := m.St.Snapshot()
+	for _, rec := range exp {
+		for _, e := range entries {
+			if (e.ID.EP.EndpointToString() == rec.Addr) && (e.State == store.StateAlive) {
+				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+				break
+			}
+		}
+	}
+}
+
 // Reconfigure allows updating thresholds safely
-func (m *Manager) Reconfigure(suspect, fail, cleanup time.Duration) {
+func (m *Manager) Reconfigure(suspect, fail, cleanup time.Duration, usePingTimeout bool) {
 	m.mu.Lock()
 	m.TSuspect = suspect
 	m.TFail = fail
 	m.TCleanup = cleanup
+	m.UsePingTimeout = usePingTimeout
 	m.mu.Unlock()
 }

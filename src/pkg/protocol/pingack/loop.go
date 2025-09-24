@@ -108,11 +108,7 @@ func (l *Loop) recvLoop(recvBuf int) {
 			// prepare reply with our current view and piggyback config
 			membershipList, _ := l.St.Snapshot()
 			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
-			reply := wire.Message{
-				Type:  wire.MsgAck,
-				Nonce: msg.Nonce,
-				List:  withoutTS,
-			}
+			reply := wire.Message{Type: wire.MsgAck, Nonce: msg.Nonce, List: withoutTS}
 			if dto, ok := l.getConfigDTO(); ok {
 				reply.Cfg = &dto
 			}
@@ -150,8 +146,6 @@ func (l *Loop) pingLoop() {
 			period := l.PingEvery
 			fanout := l.PingFanout
 			tSuspect := l.TSuspect
-			//drop := l.DropRateRecv	//TODO
-			//ackTimeout := l.AckTimeout	//TODO
 			l.mu.RUnlock()
 
 			membershipList, selfID := l.St.Snapshot()
@@ -165,23 +159,22 @@ func (l *Loop) pingLoop() {
 					k = len(perm)
 				}
 
-				nonce := rand.Uint64()
-				ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
-				if dto, ok := l.getConfigDTO(); ok {
-					ping.Cfg = &dto
-				}
+				for i := 0; i < k; i++ {
+					addr := peers[perm[i]]
+					nonce := rand.Uint64()
+					ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
+					if dto, ok := l.getConfigDTO(); ok {
+						ping.Cfg = &dto
+					}
 
-				if b, err := wire.EncodeMessage(ping); err == nil {
-					for i := 0; i < k; i++ {
-						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
+					if b, err := wire.EncodeMessage(ping); err == nil {
+						if to, err := net.ResolveUDPAddr("udp", addr); err == nil {
 							_ = l.Net.WriteTo(b, to)
-							l.Inflight.Add(nonce, tSuspect)
+							// Track this ping for this target addr
+							l.Inflight.Add(nonce, tSuspect, addr)
 						}
 					}
 				}
-
-				// you can use ackTimeout with l.inflight to track response deadlines if needed
-				//_ = ackTimeout // placeholder if not used yet // TODO
 			}
 
 			// reset ticker if PingEvery changed

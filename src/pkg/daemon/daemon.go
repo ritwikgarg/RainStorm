@@ -3,6 +3,7 @@ package daemon
 import (
 	"dgm-g33/pkg/config"
 	nodeid "dgm-g33/pkg/node"
+	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/protocol/gossip"
 	"dgm-g33/pkg/protocol/pingack"
 	"dgm-g33/pkg/store"
@@ -26,10 +27,11 @@ type Daemon struct {
 	st  *store.Store
 	net *transport.UDP
 
-	mode   atomic.Value // fast path for current mode
-	loopPA *pingack.Loop
-	loopGo *gossip.Loop
-	sm     *suspicion.Manager
+	mode     atomic.Value // fast path for current mode
+	loopPA   *pingack.Loop
+	loopGo   *gossip.Loop
+	sm       *suspicion.Manager
+	inflight *common.Inflight // <-- shared
 
 	cfg   config.Config
 	cfgMu sync.RWMutex // central lock for live config
@@ -50,15 +52,22 @@ func Run(cfg config.Config) (*Daemon, error) {
 		return nil, err
 	}
 
-	d := &Daemon{st: st, net: udp, cfg: cfg}
+	d := &Daemon{
+		st:       st,
+		net:      udp,
+		cfg:      cfg,
+		inflight: common.NewInflight(), // <-- one instance
+	}
 	d.mode.Store(cfg.Mode)
 
-	// Suspicion manager (always runs; thresholds can be tuned live)
+	// Suspicion manager
 	d.sm = &suspicion.Manager{
-		St:       st,
-		TSuspect: cfg.TSuspect,
-		TFail:    cfg.TFail,
-		TCleanup: cfg.TCleanup,
+		St:             st,
+		TSuspect:       cfg.TSuspect,
+		TFail:          cfg.TFail,
+		TCleanup:       cfg.TCleanup,
+		Inflight:       d.inflight,                     // share
+		UsePingTimeout: cfg.Mode == config.ModePingAck, // gate by mode
 	}
 	go d.sm.Run()
 
@@ -122,14 +131,6 @@ func (d *Daemon) stopGossip() {
 // applyRuntime pushes updated knobs into running components and restarts loops if the mode changed.
 // It also refreshes each loop's cached ConfigDTO so the next normal send carries the latest config.
 func (d *Daemon) applyRuntime(prev, next config.Config) {
-	// Suspicion thresholds
-	if d.sm != nil {
-		d.sm.Reconfigure(next.TSuspect, next.TFail, next.TCleanup)
-		//d.sm.TSuspect = next.TSuspect
-		//d.sm.TFail = next.TFail
-		//d.sm.TCleanup = next.TCleanup
-	}
-
 	modeChanged := prev.Mode != next.Mode
 
 	switch next.Mode {
@@ -139,9 +140,6 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 		} else {
 			// live-tune ping/ack
 			d.loopPA.Reconfigure(next)
-			//d.loopPA.DropRateRecv = next.DropRateRecv
-			//d.loopPA.PingEvery = next.PingEvery
-			// If your ping loop uses AckTimeout internally, wire it through the loop too.
 		}
 	case config.ModeGossip:
 		if modeChanged || d.loopGo == nil {
@@ -149,9 +147,15 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 		} else {
 			// live-tune gossip
 			d.loopGo.Reconfigure(next)
-			//d.loopGo.DropRateRecv = next.DropRateRecv
-			//d.loopGo.GossipPeriod = next.GossipPeriod
-			//d.loopGo.GossipFanout = next.GossipFanout
+		}
+	}
+
+	// Reconfigure suspicion manager (including gate)
+	if d.sm != nil {
+		useTO := (next.Mode == config.ModePingAck)
+		d.sm.Reconfigure(next.TSuspect, next.TFail, next.TCleanup, useTO)
+		if !useTO && d.inflight != nil {
+			d.inflight.Reset()
 		}
 	}
 

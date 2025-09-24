@@ -6,26 +6,40 @@ import (
 	"time"
 )
 
+// ExpiredRec describes a timed-out ping.
+type ExpiredRec struct {
+	Nonce uint64
+	Addr  string // peer UDP "ip:port" we pinged
+}
+
 type Inflight struct {
-	mu   sync.Mutex
-	m    map[uint64]time.Time // nonce -> deadline
-	skew time.Duration        // optional fudge for deadlines
+	mu sync.Mutex
+	m  map[uint64]struct {
+		dl   time.Time
+		addr string
+	}
 }
 
 func NewInflight() *Inflight {
 	return &Inflight{
-		m: make(map[uint64]time.Time),
+		m: make(map[uint64]struct {
+			dl   time.Time
+			addr string
+		}),
 	}
 }
 
-// Add registers a nonce with a deadline = now + ttl.
-func (i *Inflight) Add(nonce uint64, ttl time.Duration) {
+// Add registers a nonce with a deadline and target address.
+func (i *Inflight) Add(nonce uint64, ttl time.Duration, addr string) {
 	i.mu.Lock()
-	i.m[nonce] = time.Now().Add(ttl + i.skew)
+	i.m[nonce] = struct {
+		dl   time.Time
+		addr string
+	}{dl: time.Now().Add(ttl), addr: addr}
 	i.mu.Unlock()
 }
 
-// Done removes the nonce and returns true if it existed.
+// Done removes the nonce (ACK received). Returns true if existed.
 func (i *Inflight) Done(nonce uint64) bool {
 	i.mu.Lock()
 	_, ok := i.m[nonce]
@@ -34,16 +48,26 @@ func (i *Inflight) Done(nonce uint64) bool {
 	return ok
 }
 
-// Expired returns a slice of expired nonces and prunes them.
-func (i *Inflight) Expired(now time.Time) []uint64 {
+// Expired returns expired records and prunes them.
+func (i *Inflight) Expired(now time.Time) []ExpiredRec {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	var out []uint64
-	for n, dl := range i.m {
-		if now.After(dl) {
-			out = append(out, n)
+	var out []ExpiredRec
+	for n, rec := range i.m {
+		if now.After(rec.dl) {
+			out = append(out, ExpiredRec{Nonce: n, Addr: rec.addr})
 			delete(i.m, n)
 		}
 	}
 	return out
+}
+
+// Reset clears all inflight nonces (e.g., when switching modes).
+func (i *Inflight) Reset() {
+	i.mu.Lock()
+	i.m = make(map[uint64]struct {
+		dl   time.Time
+		addr string
+	})
+	i.mu.Unlock()
 }
