@@ -2,6 +2,7 @@
 package store
 
 import (
+	"dgm-g33/pkg/config"
 	nodeid "dgm-g33/pkg/node"
 	colors "dgm-g33/pkg/utils"
 	"fmt"
@@ -20,8 +21,6 @@ const (
 	StateFailed  State = 3
 	StateLeft    State = 4
 )
-
-// TODO: Move this to utils pacakge
 
 func (s State) StateToString() string {
 	switch s {
@@ -44,14 +43,14 @@ type MemberEntry struct {
 	ID          nodeid.NodeID
 	Incarnation uint64
 	State       State
-	LastUpdate  time.Time
+	LastUpdate  time.Time // Pseudo-heartbeat
 }
 
-type MemberEntryWithoutTimestamp struct {
-	ID          nodeid.NodeID
-	Incarnation uint64
-	State       State
-}
+// type MemberEntryWithoutTimestamp struct {
+// 	ID          nodeid.NodeID
+// 	Incarnation uint64
+// 	State       State
+// }
 
 // Store owns the full membership list and conflict resolution.
 type Store struct {
@@ -59,11 +58,12 @@ type Store struct {
 	entries map[string]*MemberEntry // key = ID.EP.EndpointToString() -> Only storing Endpoint as key without Timestamp
 	version uint64                  // monotonically increases on any effective change
 	selfID  nodeid.NodeID           // Node ID of the local node
+	config  config.Config
 }
 
 // New creates an empty Store with the given self node id.
 // Seed the table with self as Alive(inc=0) if you like.
-func New(self nodeid.NodeID) *Store {
+func New(self nodeid.NodeID, cfg config.Config) *Store {
 	selfEntry := &MemberEntry{
 		ID:          self,
 		Incarnation: 100,
@@ -75,6 +75,7 @@ func New(self nodeid.NodeID) *Store {
 		entries: make(map[string]*MemberEntry),
 		version: 1,
 		selfID:  self,
+		config:  cfg,
 	}
 
 	k := self.EP.EndpointToString()
@@ -87,47 +88,49 @@ func New(self nodeid.NodeID) *Store {
 
 // ------------------------ Coversion Functions ------------------
 
-// ConvertToWithoutTimestamps converts a slice of MemberEntry values to a slice of
-// MemberEntryWithoutTimestamp values.
-func (s *Store) ConvertToWithoutTimestamps(in []MemberEntry) []MemberEntryWithoutTimestamp {
-	out := make([]MemberEntryWithoutTimestamp, len(in))
-	for i, e := range in {
-		out[i] = MemberEntryWithoutTimestamp{
-			ID:          e.ID,
-			Incarnation: e.Incarnation,
-			State:       e.State,
-		}
-	}
-	return out
-}
+// // ConvertToWithoutTimestamps converts a slice of MemberEntry values to a slice of
+// // MemberEntryWithoutTimestamp values.
+// func (s *Store) ConvertToWithoutTimestamps(in []MemberEntry) []MemberEntryWithoutTimestamp {
+// 	out := make([]MemberEntryWithoutTimestamp, len(in))
+// 	for i, e := range in {
+// 		out[i] = MemberEntryWithoutTimestamp{
+// 			ID:          e.ID,
+// 			Incarnation: e.Incarnation,
+// 			State:       e.State,
+// 		}
+// 	}
+// 	return out
+// }
 
-// ConvertFromWithoutTimestamps converts a slice of MemberEntryWithoutTimestamp
-// back to full MemberEntry values, using the provided LastUpdate for all.
-func (s *Store) ConvertFromWithoutTimestamps(in []MemberEntryWithoutTimestamp) []MemberEntry {
-	out := make([]MemberEntry, len(in))
-	for i := range in {
-		out[i] = MemberEntry{
-			ID:          in[i].ID,
-			Incarnation: in[i].Incarnation,
-			State:       in[i].State,
-			LastUpdate:  time.Time{},
-		}
-	}
-	return out
-}
+// // ConvertFromWithoutTimestamps converts a slice of MemberEntryWithoutTimestamp
+// // back to full MemberEntry values, using the provided LastUpdate for all.
+// func (s *Store) ConvertFromWithoutTimestamps(in []MemberEntryWithoutTimestamp) []MemberEntry {
+// 	out := make([]MemberEntry, len(in))
+// 	for i := range in {
+// 		out[i] = MemberEntry{
+// 			ID:          in[i].ID,
+// 			Incarnation: in[i].Incarnation,
+// 			State:       in[i].State,
+// 			LastUpdate:  time.Time{},
+// 		}
+// 	}
+// 	return out
+// }
 
 // --------------------------- Queries ---------------------------
 
 // Snapshot returns a deep copy of the full membership list and the current version.
 // Use this to send the entire list over the wire.
 func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	// log.Print(("Store version: "), s.version, "\n")
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	entryMap := s.entries
 	list = make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
-		// log.Print(("Entry: "), *entry, "\n")
+		if entry.ID == s.selfID {
+			// Set last uptime for self entry to time.Now() before sending out membership list
+			entry.LastUpdate = time.Now()
+		}
 		list = append(list, *entry) // dereferencing pointer to copy value
 	}
 	return list, s.selfID
@@ -185,26 +188,22 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	now := time.Now()
 	if entry, ok := s.entries[lookupKey]; ok {
-		// if state == StateAlive && entry.State == StateAlive {
-		// 	// Heartbeat for Alive entry, update last update time
-		// 	entry.LastUpdate = now
-		// }
-		// if entry.State != state {
-		// 	entry.LastUpdate = now
-		// }
-		entry.LastUpdate = now
+		if state == StateAlive {
+			// Change last update time if state is alive since last update time is now a pesudo-heartbeat
+			entry.LastUpdate = now
+		}
 		entry.State = state
 		entry.Incarnation = incomingIncNumber
 		if updateVersion {
 			s.version++
-
-			if state == StateSuspect {
+			switch state {
+			case StateSuspect:
 				log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
-			} else if state == StateFailed {
+			case StateFailed:
 				log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
-			} else if state == StateLeft {
+			case StateLeft:
 				log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
-			} else {
+			default:
 				log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
 			}
 		}
@@ -277,6 +276,10 @@ func (s *Store) SetSelfState(st State) {
 func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 	// First compare incarnation numbers (higher incarnation wins)
 	// If incarnation numbers are equal, use state precedence: Failed > Suspect > Alive
+	s.mu.RLock()
+	tSuspect := s.config.TSuspect
+	s.mu.RUnlock()
+
 	lookupKey := incomingMemberEntry.ID.EP.EndpointToString()
 	if existingEntry, ok := s.entries[lookupKey]; ok {
 		// Checking for stale entry in membership list
@@ -289,48 +292,102 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 			// Existing entry is from a newer boot, ignore incoming entry
 			return
 		}
-		// Same boot, first compare incarnation
-		if incomingMemberEntry.Incarnation > existingEntry.Incarnation {
-			// Incoming incarnation is higher, replace existing entry
-			incomingMemberEntry.LastUpdate = time.Now()
-			s.entries[lookupKey] = &incomingMemberEntry
-			s.version++
-			return
-		}
-		if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
-			// Incarnation equal, use state precedence
-			if int(incomingMemberEntry.State) > int(existingEntry.State) {
-				switch incomingMemberEntry.State {
-				case StateSuspect:
-					if incomingMemberEntry.ID == s.selfID {
-						// If the incoming entry is for self, bump incarnation to refute suspicion
-						s.selfBumpIncarnation()
-						return
-					}
-					s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateSuspect, true)
-					return
-				case StateFailed:
-					if incomingMemberEntry.ID == s.selfID {
-						// If the incoming entry is for self, bump incarnation to refute suspicion
-						s.selfBumpIncarnation()
-						return
-					}
-					s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateFailed, true)
-					return
-				case StateLeft:
-					s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateLeft, true)
-					return
-				}
+		// If suspicion is enabled
+		if tSuspect != 0 {
+			if incomingMemberEntry.Incarnation > existingEntry.Incarnation {
+				s.entries[lookupKey] = &incomingMemberEntry
+				s.version++
 				return
-			} else if (int(incomingMemberEntry.State) == int(existingEntry.State)) && (incomingMemberEntry.State == StateAlive) {
-				log.Printf(colors.Green+"Received heartbeat for Alive entry: %+v\n"+colors.Reset, incomingMemberEntry)
-				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateAlive, false) // No version bump for Alive->Alive (heartbeat)
+			} else if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
+				if incomingMemberEntry.ID == s.selfID && (incomingMemberEntry.State == StateSuspect || incomingMemberEntry.State == StateFailed) {
+					// If the incoming entry is for self, bump incarnation to refute suspicion/failed allegation
+					s.selfBumpIncarnation()
+					return
+				} else {
+					if incomingMemberEntry.LastUpdate.After(existingEntry.LastUpdate) {
+						// If incoming entry has higher "heartbeat counter" -> latest news
+						s.entries[lookupKey] = &incomingMemberEntry
+						s.version++
+						return
+					} else if incomingMemberEntry.LastUpdate.Equal(existingEntry.LastUpdate) {
+						return // Both entries are identical, ignore incoming entry // TODO: Check if this is causing an edge case
+					} else if incomingMemberEntry.LastUpdate.Before(existingEntry.LastUpdate) {
+						return // Existing entry has higher "heartbeat counter", ignore incoming entry
+					}
+				}
+			} else {
+				return // Existing entry has higher incarnation, ignore incoming entry
+			}
+		} else { // Suspicion is disabled
+			if incomingMemberEntry.LastUpdate.After(existingEntry.LastUpdate) {
+				// If incoming entry has higher "heartbeat counter" -> latest news
+				s.entries[lookupKey] = &incomingMemberEntry
+				s.version++
+				return
+			} else if incomingMemberEntry.LastUpdate.Equal(existingEntry.LastUpdate) {
+				return // Both entries are identical, ignore incoming entry // TODO: Check if this is causing an edge case
+			} else if incomingMemberEntry.LastUpdate.Before(existingEntry.LastUpdate) {
+				return // Existing entry has higher "heartbeat counter", ignore incoming entry
 			}
 		}
+
+		// Same boot, first check if suspicion is enabled, if yes then compare incarnation
+		// if (tSuspect != 0) && (incomingMemberEntry.Incarnation > existingEntry.Incarnation) {
+		// 	// Incoming incarnation is higher, replace existing entry
+		// 	incomingMemberEntry.LastUpdate = time.Now()
+		// 	s.entries[lookupKey] = &incomingMemberEntry
+		// 	s.version++
+		// 	return
+		// }
+		// if tSuspect == 0 { // Suspicion disabled -> Incarnation doesn't apply
+		// 	// While sending out membership list (regardless of protocol), I will mark my own entry with the latest timestamp (time.Now())
+		// 	// And only then send it out
+		// 	// ----------------------------------------------------------------
+		// 	// PingAck
+		// 	// Compare the last updated time "heartbeat counter" of incoming entry with existing entry
+		// 	// If "heartbeat counter" of incoming entry is higher than existing entry,
+		// 	// update the existing entry with incoming entry and update last updated time to time.now "heartbeat counter"
+		// 	//
+		// 	// ----------------------------------------------------------------
+		// 	// Gossip
+		// 	// If heartbeat counter (last updated time) of incoming entry for a particular node is higher than existing entry,
+		// 	// update the existing entry with incoming entry and update last updated time
+		// } else {
+		// 	if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
+		// 		// Incarnation equal, use state precedence
+		// 		if int(incomingMemberEntry.State) > int(existingEntry.State) {
+		// 			switch incomingMemberEntry.State {
+		// 			case StateSuspect:
+		// 				if incomingMemberEntry.ID == s.selfID {
+		// 					// If the incoming entry is for self, bump incarnation to refute suspicion
+		// 					s.selfBumpIncarnation()
+		// 					return
+		// 				}
+		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateSuspect, true)
+		// 				return
+		// 			case StateFailed:
+		// 				if incomingMemberEntry.ID == s.selfID {
+		// 					// If the incoming entry is for self, bump incarnation to refute failed
+		// 					s.selfBumpIncarnation()
+		// 					return
+		// 				}
+		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateFailed, true)
+		// 				return
+		// 			case StateLeft:
+		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateLeft, true)
+		// 				return
+		// 			}
+		// 			return
+		// 		} else if (int(incomingMemberEntry.State) == int(existingEntry.State)) && (incomingMemberEntry.State == StateAlive) {
+		// 			log.Printf(colors.Green+"Received heartbeat for Alive entry: %+v\n"+colors.Reset, incomingMemberEntry)
+		// 			s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateAlive, false) // No version bump for Alive->Alive (heartbeat)
+		// 		}
+		// 	}
+		// }
 	} else {
 		// New entry, add it to the membership list
 		log.Print(colors.Yellow+"New entry, adding to membership list", incomingMemberEntry, "\n"+colors.Reset)
-		incomingMemberEntry.LastUpdate = time.Now()
+		// incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++
 		return

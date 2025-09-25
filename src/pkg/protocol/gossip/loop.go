@@ -95,10 +95,9 @@ func (l *Loop) recvLoop(recvBuf int) {
 			l.OnConfig(*msg.Cfg)
 		}
 
-		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck: // accepts ping/ack to handle incoming messages during protocol switch
-			l.St.MergeFullList(withTS, "gossip recv loop")
+			l.St.MergeFullList(msg.List, "gossip recv loop")
 		}
 	}
 }
@@ -121,13 +120,11 @@ func (l *Loop) gossipLoop() {
 			l.mu.RLock()
 			period := l.GossipPeriod
 			fanout := l.GossipFanout
-			//drop := l.DropRateRecv //TODO
 			l.mu.RUnlock()
 
 			// Do the gossip work
 			membershipList, selfID := l.St.Snapshot()
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
-			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
 			if len(peers) > 0 {
 				perm := rand.Perm(len(peers))
@@ -136,7 +133,7 @@ func (l *Loop) gossipLoop() {
 					k = len(perm)
 				}
 
-				msg := wire.Message{Type: wire.MsgGossip, List: withoutTS}
+				msg := wire.Message{Type: wire.MsgGossip, List: membershipList}
 				if dto, ok := l.getConfigDTO(); ok {
 					msg.Cfg = &dto
 				}

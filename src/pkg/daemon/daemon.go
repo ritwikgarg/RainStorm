@@ -46,7 +46,7 @@ func Run(cfg config.Config) (*Daemon, error) {
 	endpoint := &nodeid.Endpoint{IP: ap.Addr(), Port: ap.Port()}
 	selfNodeID := nodeid.New(*endpoint)
 
-	st := store.New(selfNodeID)
+	st := store.New(selfNodeID, cfg)
 
 	udp, err := transport.Listen(cfg.BindAddr)
 	if err != nil {
@@ -227,6 +227,17 @@ func (d *Daemon) adminHTTP(addr string) {
 		_ = json.NewEncoder(w).Encode(next)
 	})
 
+	http.HandleFunc("/leave", func(w http.ResponseWriter, r *http.Request) {
+		membershipList, _ := d.st.Snapshot()
+		for _, member := range membershipList {
+			if member.ID == d.st.SelfID() {
+				selfIncarnationNumber := member.Incarnation
+				d.st.ApplyLocked(d.st.SelfID(), selfIncarnationNumber+1, store.StateLeft)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(membershipList)
+	})
+
 	log.Printf("admin http listening on %s", addr)
 	_ = http.ListenAndServe(addr, nil)
 }
@@ -260,18 +271,18 @@ func (d *Daemon) handleJoin(conn net.Conn) {
 		return
 	}
 
-	withTS := d.st.ConvertFromWithoutTimestamps(req.List)
+	// withTS := d.st.ConvertFromWithoutTimestamps(req.List)
 
 	// merge membership list from joiner
-	d.st.MergeFullList(withTS, "daemon join request - introducer")
+	d.st.MergeFullList(req.List, "daemon join request - introducer")
 
 	// build response with introducer’s config + updated membership list
 	membership, _ := d.st.Snapshot()
-	withoutTS := d.st.ConvertToWithoutTimestamps(membership)
+	// withoutTS := d.st.ConvertToWithoutTimestamps(membership)
 
 	resp := wire.JoinResponse{
 		ConfigDTO: d.cfg.ToDTO(), // introducer’s config always wins
-		List:      withoutTS,
+		List:      membership,
 	}
 
 	if err := json.NewEncoder(conn).Encode(&resp); err != nil {
@@ -291,10 +302,10 @@ func (d *Daemon) joinCluster(introducerAddr string) {
 
 		// prepare request with our config + membership
 		membership, _ := d.st.Snapshot()
-		withoutTS := d.st.ConvertToWithoutTimestamps(membership)
+		// withoutTS := d.st.ConvertToWithoutTimestamps(membership)
 
 		req := wire.JoinRequest{
-			List: withoutTS,
+			List: membership,
 		}
 		if err := json.NewEncoder(conn).Encode(&req); err != nil {
 			log.Printf("failed to send join request: %v", err)
@@ -318,9 +329,9 @@ func (d *Daemon) joinCluster(introducerAddr string) {
 			log.Printf("bad config from introducer: %v", err)
 		}
 
-		withTS := d.st.ConvertFromWithoutTimestamps(resp.List)
+		// withTS := d.st.ConvertFromWithoutTimestamps(resp.List)
 		// merge membership list
-		d.st.MergeFullList(withTS, "daemon join response - new node")
+		d.st.MergeFullList(resp.List, "daemon join response - new node")
 
 		conn.Close()
 		break // success, stop retrying

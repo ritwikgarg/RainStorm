@@ -3,6 +3,7 @@ package suspicion
 import (
 	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/store"
+	"os"
 	"sync"
 	"time"
 )
@@ -23,9 +24,9 @@ func (m *Manager) Run() {
 
 	tickerInterval := 100 * time.Millisecond
 
-	m.mu.RLock()
+	// m.mu.RLock()
 	ticker := time.NewTicker(tickerInterval) // based on initial config
-	m.mu.RUnlock()
+	// m.mu.RUnlock()
 	defer ticker.Stop()
 
 	for {
@@ -59,30 +60,35 @@ func (m *Manager) Close() { close(m.stop) }
 func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duration) {
 	entries, _ := m.St.Snapshot() // deep copy; safe to iterate without locks
 	for _, e := range entries {
+		age := now.Sub(e.LastUpdate)
+
+		if (e.State == store.StateLeft) && (age >= tCleanup) {
+			m.St.RemoveEntry(e.ID)
+			if e.ID == m.St.SelfID() {
+				os.Exit(0) // self left; exit immediately
+			}
+			continue
+		}
+
 		if e.ID == m.St.SelfID() {
 			continue // skip self
 		}
-		age := now.Sub(e.LastUpdate)
 
-		switch e.State {
-		case store.StateAlive:
-			if tSuspect != 0 { // suspicion is enabled, if zero, means suspicion is disabled
-				if age >= tSuspect {
-					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
-				}
-			} else { // suspicion disabled
-				if age >= tFail {
-					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
-				}
-			}
-		case store.StateSuspect:
-			if age >= tFail {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
-			}
-
-		case store.StateFailed, store.StateLeft:
-			if age >= tCleanup {
+		if tSuspect != 0 {
+			// Suspicion enabled
+			if age >= tSuspect+tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
+			} else if age >= tSuspect+tFail {
+				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+			} else if age >= tSuspect {
+				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+			}
+		} else {
+			// Suspicion disabled
+			if age >= tFail+tCleanup {
+				m.St.RemoveEntry(e.ID)
+			} else if age >= tFail {
+				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
 			}
 		}
 	}
@@ -104,7 +110,7 @@ func (m *Manager) reapInflight(now time.Time) {
 	entries, _ := m.St.Snapshot()
 	for _, rec := range exp {
 		for _, e := range entries {
-			if (e.ID.EP.EndpointToString() == rec.Addr) && (e.State == store.StateAlive) {
+			if e.ID.EP.EndpointToString() == rec.Addr {
 				if suspicionDisabled {
 					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
 				} else {

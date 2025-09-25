@@ -101,16 +101,16 @@ func (l *Loop) recvLoop(recvBuf int) {
 		}
 
 		// TODO: log who sent me ping or ack
-		withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
+		// withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
 		switch msg.Type {
 		case wire.MsgPing:
 			// merge sender's view then reply ACK (echo nonce)
-			l.St.MergeFullList(withTS, "pingack recv loop - before sending ack")
+			l.St.MergeFullList(msg.List, "pingack recv loop - before sending ack")
 
 			// prepare reply with our current view and piggyback config
-			membershipList, _ := l.St.Snapshot()
-			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
-			reply := wire.Message{Type: wire.MsgAck, Nonce: msg.Nonce, List: withoutTS}
+			membershipList, _ := l.St.Snapshot() //Mark its own timestamp as time.Now() before sending ack
+			// withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
+			reply := wire.Message{Type: wire.MsgAck, Nonce: msg.Nonce, List: membershipList}
 			if dto, ok := l.getConfigDTO(); ok {
 				reply.Cfg = &dto
 			}
@@ -120,11 +120,11 @@ func (l *Loop) recvLoop(recvBuf int) {
 
 		case wire.MsgAck:
 			_ = l.Inflight.Done(msg.Nonce)
-			l.St.MergeFullList(withTS, "pingack recv loop - on receiving ack")
+			l.St.MergeFullList(msg.List, "pingack recv loop - on receiving ack")
 
 		case wire.MsgGossip:
 			// accept gossip too if mixed protocols
-			l.St.MergeFullList(withTS, "pingack recv loop - on receiving gossip")
+			l.St.MergeFullList(msg.List, "pingack recv loop - on receiving gossip")
 		}
 	}
 }
@@ -150,9 +150,9 @@ func (l *Loop) pingLoop() {
 			tSuspect := l.TSuspect
 			l.mu.RUnlock()
 
-			membershipList, selfID := l.St.Snapshot()
+			membershipList, selfID := l.St.Snapshot() //mark its own timestamp as time.Now() before sending ping
 			peers := common.ResolvePeersFromMemberList(membershipList, selfID)
-			withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
+			// withoutTS := l.St.ConvertToWithoutTimestamps(membershipList)
 
 			if len(peers) > 0 {
 				perm := rand.Perm(len(peers))
@@ -164,7 +164,7 @@ func (l *Loop) pingLoop() {
 				for i := 0; i < k; i++ {
 					addr := peers[perm[i]]
 					nonce := rand.Uint64()
-					ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: withoutTS}
+					ping := wire.Message{Type: wire.MsgPing, Nonce: nonce, List: membershipList}
 					if dto, ok := l.getConfigDTO(); ok {
 						ping.Cfg = &dto
 					}
