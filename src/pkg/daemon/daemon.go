@@ -164,6 +164,11 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 		}
 	}
 
+	//Reconfigure store (currently only logging level)
+	if d.st != nil {
+		d.st.Reconfigure(next)
+	}
+
 	// Always refresh per-loop ConfigDTO cache so the *next normal send* piggybacks it.
 	dto := next.ToDTO()
 	if d.loopGo != nil {

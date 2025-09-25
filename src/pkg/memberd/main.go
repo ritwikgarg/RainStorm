@@ -28,3 +28,23 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 }
+
+//package main
+//
+//import (
+//"fmt"
+//"net"
+//)
+//
+//func main() {
+//	ips, err := net.LookupIP("fa25-cs425-3301.cs.illinois.edu")
+//	if err != nil {
+//		panic(err)
+//	}
+//	for _, ip := range ips {
+//		fmt.Println(ip.String())
+//	}
+//}
+
+//DNS -> 130.126.2.131
+//nslookup 172.22.95.38 130.126.2.131

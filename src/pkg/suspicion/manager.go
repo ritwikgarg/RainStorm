@@ -76,18 +76,19 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 
 		if tSuspect != 0 {
 			// Suspicion enabled
+			// Checking states as well so that we don't repeatedly set the same state again and again
 			if age >= tSuspect+tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
-			} else if age >= tSuspect+tFail {
+			} else if (age >= tSuspect+tFail) && (e.State != store.StateFailed) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
-			} else if age >= tSuspect {
+			} else if (age >= tSuspect) && (e.State != store.StateSuspect) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
 			}
 		} else {
 			// Suspicion disabled
 			if age >= tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
-			} else if age >= tFail {
+			} else if (age >= tFail) && (e.State != store.StateFailed) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
 			}
 		}

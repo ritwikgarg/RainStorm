@@ -276,9 +276,9 @@ func (s *Store) SetSelfState(st State) {
 func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 	// First compare incarnation numbers (higher incarnation wins)
 	// If incarnation numbers are equal, use state precedence: Failed > Suspect > Alive
-	s.mu.RLock()
+	//s.mu.RLock()
 	tSuspect := s.config.TSuspect
-	s.mu.RUnlock()
+	//s.mu.RUnlock()
 
 	lookupKey := incomingMemberEntry.ID.EP.EndpointToString()
 	if existingEntry, ok := s.entries[lookupKey]; ok {
@@ -293,6 +293,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 			return
 		}
 		// If suspicion is enabled
+		log.Printf("tSuspect"+" value: %v\n", tSuspect)
 		if tSuspect != 0 {
 			if incomingMemberEntry.Incarnation > existingEntry.Incarnation {
 				s.entries[lookupKey] = &incomingMemberEntry
@@ -403,6 +404,12 @@ func (s *Store) MergeFullList(incomingList []MemberEntry, from string) {
 	}
 	s.mu.Unlock()
 	s.PrintTable(fmt.Sprintf("Mem. List after merge called from %s\n", from))
+}
+
+func (s *Store) Reconfigure(newConfig config.Config) {
+	s.mu.Lock()
+	s.config = newConfig
+	s.mu.Unlock()
 }
 
 func (s *Store) PrintTable(tag string) {
