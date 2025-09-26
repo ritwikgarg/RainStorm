@@ -74,12 +74,14 @@ echo "Creating new tmux session: $TMUX_SESSION"
 FQDN="$(hostname -f 2>/dev/null || hostname)"
 if [[ "$FQDN" == "fa25-cs425-3301.cs.illinois.edu" ]]; then
   echo "This is the introducer node."
-  sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
+#   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
+  sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
     "cd '$SRC_DIR' && go run main.go -is-introducer 2>&1 | tee out.log"
 else
   echo "This is a regular node; connecting to introducer."
-  sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
+  sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
     "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 2>&1 | tee out.log"
+#   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
 fi
 
 echo "Tmux session '$TMUX_SESSION' created."
