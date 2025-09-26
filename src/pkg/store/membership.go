@@ -293,7 +293,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 			return
 		}
 		// If suspicion is enabled
-		log.Printf("tSuspect"+" value: %v\n", tSuspect)
+		//log.Printf("tSuspect"+" value: %v\n", tSuspect)
 		if tSuspect != 0 {
 			if incomingMemberEntry.Incarnation > existingEntry.Incarnation {
 				s.entries[lookupKey] = &incomingMemberEntry
@@ -359,31 +359,31 @@ func (s *Store) Reconfigure(newConfig config.Config) {
 }
 
 func (s *Store) PrintTable(tag string) {
-	membershipList, _ := s.Snapshot()
-	list := membershipList
-	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
-	log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
-	for _, m := range list {
-		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
-			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
-	}
-	if len(list) == 0 {
-		log.Println("  (empty)")
-	}
-	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+	//membershipList, _ := s.Snapshot()
+	//list := membershipList
+	//log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	//log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
+	//for _, m := range list {
+	//	log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+	//		m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	//}
+	//if len(list) == 0 {
+	//	log.Println("  (empty)")
+	//}
+	//log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
 
 }
 
 func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
-	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
-	log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
-	for _, m := range list {
-		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
-			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
-	}
-	if len(list) == 0 {
-		log.Println("  (empty)")
-	}
-	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+	//log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	//log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
+	//for _, m := range list {
+	//	log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+	//		m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	//}
+	//if len(list) == 0 {
+	//	log.Println("  (empty)")
+	//}
+	//log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
 
 }
