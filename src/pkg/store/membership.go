@@ -340,6 +340,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 		// incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++
+		s.PrintStateChange(*existingEntry, incomingMemberEntry)
 		return
 	}
 }
