@@ -216,6 +216,7 @@ func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.apply(incomingNodeID, incomingIncNumber, state, true)
+	s.PrintSnapshot()
 }
 
 // Delete removes an entry (used after suspicion/leave grace period).
@@ -392,6 +393,26 @@ func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
 
 }
 
+func (s *Store) PrintSnapshot() {
+	entryMap := s.entries
+	membershipList := make([]MemberEntry, 0, len(entryMap))
+	for _, entry := range entryMap { // entry is a pointer
+		membershipList = append(membershipList, *entry) // dereferencing pointer to copy value
+	}
+
+	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	log.Printf("== %s @ %s ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"))
+	for _, m := range membershipList {
+		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	}
+	if len(membershipList) == 0 {
+		log.Println("  (empty)")
+	}
+	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+
+}
+
 func (s *Store) PrintStateChange(prev, next MemberEntry) {
 	if prev.State != next.State {
 		switch next.State {
@@ -405,22 +426,6 @@ func (s *Store) PrintStateChange(prev, next MemberEntry) {
 			log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
 		}
 
-		entryMap := s.entries
-		membershipList := make([]MemberEntry, 0, len(entryMap))
-		for _, entry := range entryMap { // entry is a pointer
-			membershipList = append(membershipList, *entry) // dereferencing pointer to copy value
-		}
-
-		log.Printf(colors.Purple + "-----------------------------------------------------------------------")
-		log.Printf("== %s @ %s ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"))
-		for _, m := range membershipList {
-			log.Printf("  %s  inc=%d  state=%v  at=%s\n",
-				m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
-		}
-		if len(membershipList) == 0 {
-			log.Println("  (empty)")
-		}
-		log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
-
+		s.PrintSnapshot()
 	}
 }
