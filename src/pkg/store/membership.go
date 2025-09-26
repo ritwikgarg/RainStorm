@@ -226,6 +226,7 @@ func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 		delete(s.entries, lookupKey)
 		s.version++
 		log.Print(colors.DarkRed+("Entry deleted: "), *entry, "\n"+colors.Reset)
+		s.PrintSnapshot()
 	} else {
 		log.Print("Entry not found \n")
 	}
@@ -341,7 +342,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 		// incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++
-		s.PrintStateChange(MemberEntry{}, incomingMemberEntry)
+		s.PrintSnapshot()
 		return
 	}
 }
