@@ -298,6 +298,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 			if incomingMemberEntry.Incarnation > existingEntry.Incarnation {
 				s.entries[lookupKey] = &incomingMemberEntry
 				s.version++
+				s.PrintStateChange(*existingEntry, incomingMemberEntry)
 				return
 			} else if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
 				if incomingMemberEntry.ID == s.selfID && (incomingMemberEntry.State == StateSuspect || incomingMemberEntry.State == StateFailed) {
@@ -309,6 +310,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 						// If incoming entry has higher "heartbeat counter" -> latest news
 						s.entries[lookupKey] = &incomingMemberEntry
 						s.version++
+						s.PrintStateChange(*existingEntry, incomingMemberEntry)
 						return
 					} else if incomingMemberEntry.LastUpdate.Equal(existingEntry.LastUpdate) {
 						return // Both entries are identical, ignore incoming entry // TODO: Check if this is causing an edge case
@@ -324,6 +326,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 				// If incoming entry has higher "heartbeat counter" -> latest news
 				s.entries[lookupKey] = &incomingMemberEntry
 				s.version++
+				s.PrintStateChange(*existingEntry, incomingMemberEntry)
 				return
 			} else if incomingMemberEntry.LastUpdate.Equal(existingEntry.LastUpdate) {
 				return // Both entries are identical, ignore incoming entry // TODO: Check if this is causing an edge case
@@ -386,4 +389,36 @@ func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
 	//}
 	//log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
 
+}
+
+func (s *Store) PrintStateChange(prev, next MemberEntry) {
+	if prev.State != next.State {
+		switch next.State {
+		case StateSuspect:
+			log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+		case StateFailed:
+			log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+		case StateLeft:
+			log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+		default:
+			log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+		}
+	}
+
+	entryMap := s.entries
+	membershipList := make([]MemberEntry, 0, len(entryMap))
+	for _, entry := range entryMap { // entry is a pointer
+		membershipList = append(membershipList, *entry) // dereferencing pointer to copy value
+	}
+
+	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	log.Printf("== %s @ %s ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"))
+	for _, m := range membershipList {
+		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
+			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+	}
+	if len(membershipList) == 0 {
+		log.Println("  (empty)")
+	}
+	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
 }

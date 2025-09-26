@@ -5,7 +5,6 @@ import (
 	nodeid "dgm-g33/pkg/node"
 	"dgm-g33/pkg/store"
 	"fmt"
-	"log"
 )
 
 //// NextPeer returns a random peer address string (e.g., "10.0.0.2:5000").
@@ -48,6 +47,6 @@ func ResolvePeersFromMemberList(list []store.MemberEntry, selfID nodeid.NodeID) 
 		}
 		peers = append(peers, fmt.Sprintf("%s", me.ID.EP.EndpointToString()))
 	}
-	log.Printf("Resolved peers from member list: %v", peers)
+	//log.Printf("Resolved peers from member list: %v", peers)
 	return peers
 }
