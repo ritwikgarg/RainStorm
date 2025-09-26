@@ -27,7 +27,7 @@ REMOTE_KEY_PATH="${REMOTE_KEY_PATH:-~/key.txt}"
 
 # Which local script to send and run remotely
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <setup|start>"
+  echo "Usage: $0 <setup|start|kill>"
   exit 1
 fi
 
@@ -35,7 +35,8 @@ ACTION="$1"
 case "$ACTION" in
   setup) LOCAL_SCRIPT="$SCRIPT_DIR/setup.bash" ;;
   start) LOCAL_SCRIPT="$SCRIPT_DIR/start_server.bash" ;;
-  *) echo "Invalid action: $ACTION"; echo "Usage: $0 <setup|start>"; exit 1 ;;
+  kill)  LOCAL_SCRIPT="$SCRIPT_DIR/kill.bash" ;;
+  *) echo "Invalid action: $ACTION"; echo "Usage: $0 <setup|start|kill>"; exit 1 ;;
 esac
 [[ -f "$LOCAL_SCRIPT" ]] || { echo "Error: $LOCAL_SCRIPT not found"; exit 1; }
 REMOTE_SCRIPT="/home/${SSH_USER}/$(basename "$LOCAL_SCRIPT")"
@@ -87,3 +88,4 @@ for host in "${hosts[@]}"; do
   echo "   -> running $REMOTE_SCRIPT"
   ssh -t "${SSH_OPTS[@]}" "$server" "bash '$REMOTE_SCRIPT'"
 done
+
