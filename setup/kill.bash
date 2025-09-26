@@ -1,34 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Killing Go + tmux on $(hostname -f 2>/dev/null || hostname) ==="
+TMUX_SESSION="cs-425-shared-mp2"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp2.sock"
 
-# ---- Kill all tmux servers (any socket) ----
-for sock in /tmp/tmux*.sock /tmp/*tmux*.sock; do
-  if [[ -S "$sock" ]]; then
-    echo "Killing tmux server at socket: $sock"
-    sudo tmux -S "$sock" kill-server 2>/dev/null || true
-  fi
-done
-# Also try default socket just in case
-sudo tmux kill-server 2>/dev/null || true
-# If anything is still around, nuke tmux processes
-sudo pkill -x tmux 2>/dev/null || true
+echo "=== Killing MP2 tmux on $(hostname -f 2>/dev/null || hostname) ==="
 
-# ---- Kill Go tool / 'go run' invocations ----
-sudo pkill -f "go run" 2>/dev/null || true
-sudo pkill -x go 2>/dev/null || true
-
-# ---- Optional: free introducer port if something still holds it ----
-if command -v lsof >/dev/null 2>&1; then
-  if pids="$(sudo lsof -t -i :6000 2>/dev/null)"; then
-    if [[ -n "$pids" ]]; then
-      echo "Killing processes holding port 6000: $pids"
-      sudo kill -9 $pids 2>/dev/null || true
-    fi
-  fi
+# Kill just the MP2 session if it exists
+if sudo tmux -S "$TMUX_SOCKET" has-session -t "$TMUX_SESSION" 2>/dev/null; then
+  echo "Killing tmux session: $TMUX_SESSION (socket: $TMUX_SOCKET)"
+  sudo tmux -S "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" || true
+else
+  echo "No tmux session named $TMUX_SESSION found (socket: $TMUX_SOCKET)"
 fi
 
-echo "Remaining matching processes (should be empty):"
-ps -eo pid,comm,args | egrep -i '(^|\s)(tmux|go)\b' || true
+# Then shut down the tmux server bound to that socket (safe if already gone)
+echo "Killing tmux server at socket: $TMUX_SOCKET (if running)"
+sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
+
+# Optional: clean up stale socket file if tmux is not running
+if [[ -S "$TMUX_SOCKET" ]]; then
+  echo "Removing stale socket: $TMUX_SOCKET"
+  sudo rm -f "$TMUX_SOCKET" || true
+fi
+
 echo "=== Done ==="
