@@ -1,12 +1,12 @@
 {
   "version": 1,
   "mode": "pingack",
-  "ping_every": "9000ms",
-  "ping_fanout": 2,
-  "gossip_period": "3000ms",
-  "gossip_fanout": 1,
-  "t_suspect": "10000ms",
-  "t_fail": "3000ms",
-  "t_cleanup": "10000ms",
+  "ping_every": "200ms",
+  "ping_fanout": 3,
+  "gossip_period": "200ms",
+  "gossip_fanout": 3,
+  "t_suspect": "0ms",
+  "t_fail": "4000ms",
+  "t_cleanup": "2000ms",
   "drop_rate_recv": 0.0
 }
