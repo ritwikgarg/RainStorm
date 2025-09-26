@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ type ConfigDTO struct {
 }
 
 func Defaults() Config {
+	hostname, _ := os.Hostname()
 	return Config{
 		// propagated
 		Version: 1,
@@ -73,7 +75,10 @@ func Defaults() Config {
 		DropRateRecv: 0.0,
 
 		// local bootstrap
-		SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
+
+		//get self address from the server hostname
+		SelfAddr: hostname + ":5000", // TODO: derive this from OS hostname
+		//SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
 		BindAddr:           "0.0.0.0:5000",
 		IntroducerBindAddr: "0.0.0.0:6000",
 		Introducer:         "",
