@@ -58,15 +58,27 @@ func (m *Manager) Close() { close(m.stop) }
 
 // scanOnce now takes the config values explicitly, so we don’t race on fields
 func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duration) {
-	entries, _ := m.St.Snapshot() // deep copy; safe to iterate without locks
+	entries, selfID := m.St.Snapshot() // deep copy; safe to iterate without locks
+
+	// self state becomes Left, skip processing
+	for _, e := range entries {
+		if e.ID == selfID && e.State == store.StateLeft {
+			age := now.Sub(e.LastUpdate)
+			if age >= tCleanup {
+				//m.St.RemoveEntry(e.ID)
+				os.Exit(0) // self left; exit immediately
+			}
+			return
+		}
+	}
+
+	// Iterate over all entries and update states as necessary
+
 	for _, e := range entries {
 		age := now.Sub(e.LastUpdate)
 
 		if (e.State == store.StateLeft) && (age >= tCleanup) {
 			m.St.RemoveEntry(e.ID)
-			if e.ID == m.St.SelfID() {
-				os.Exit(0) // self left; exit immediately
-			}
 			continue
 		}
 
@@ -79,9 +91,9 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 			// Checking states as well so that we don't repeatedly set the same state again and again
 			if age >= tSuspect+tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
-			} else if (age >= tSuspect+tFail) && (e.State != store.StateFailed) {
+			} else if (age >= tSuspect+tFail) && (e.State == store.StateAlive || e.State == store.StateSuspect) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
-			} else if (age >= tSuspect) && (e.State != store.StateSuspect) {
+			} else if (age >= tSuspect) && (e.State == store.StateAlive) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
 			}
 		} else {

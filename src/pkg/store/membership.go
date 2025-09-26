@@ -127,7 +127,7 @@ func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
 	entryMap := s.entries
 	list = make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
-		if entry.ID == s.selfID {
+		if entry.ID == s.selfID && entry.State != StateLeft {
 			// Set last uptime for self entry to time.Now() before sending out membership list
 			entry.LastUpdate = time.Now()
 		}
@@ -188,7 +188,7 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	now := time.Now()
 	if entry, ok := s.entries[lookupKey]; ok {
-		if state == StateAlive {
+		if state == StateAlive || state == StateLeft {
 			// Change last update time if state is alive since last update time is now a pesudo-heartbeat
 			entry.LastUpdate = now
 		}
@@ -331,60 +331,6 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 				return // Existing entry has higher "heartbeat counter", ignore incoming entry
 			}
 		}
-
-		// Same boot, first check if suspicion is enabled, if yes then compare incarnation
-		// if (tSuspect != 0) && (incomingMemberEntry.Incarnation > existingEntry.Incarnation) {
-		// 	// Incoming incarnation is higher, replace existing entry
-		// 	incomingMemberEntry.LastUpdate = time.Now()
-		// 	s.entries[lookupKey] = &incomingMemberEntry
-		// 	s.version++
-		// 	return
-		// }
-		// if tSuspect == 0 { // Suspicion disabled -> Incarnation doesn't apply
-		// 	// While sending out membership list (regardless of protocol), I will mark my own entry with the latest timestamp (time.Now())
-		// 	// And only then send it out
-		// 	// ----------------------------------------------------------------
-		// 	// PingAck
-		// 	// Compare the last updated time "heartbeat counter" of incoming entry with existing entry
-		// 	// If "heartbeat counter" of incoming entry is higher than existing entry,
-		// 	// update the existing entry with incoming entry and update last updated time to time.now "heartbeat counter"
-		// 	//
-		// 	// ----------------------------------------------------------------
-		// 	// Gossip
-		// 	// If heartbeat counter (last updated time) of incoming entry for a particular node is higher than existing entry,
-		// 	// update the existing entry with incoming entry and update last updated time
-		// } else {
-		// 	if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
-		// 		// Incarnation equal, use state precedence
-		// 		if int(incomingMemberEntry.State) > int(existingEntry.State) {
-		// 			switch incomingMemberEntry.State {
-		// 			case StateSuspect:
-		// 				if incomingMemberEntry.ID == s.selfID {
-		// 					// If the incoming entry is for self, bump incarnation to refute suspicion
-		// 					s.selfBumpIncarnation()
-		// 					return
-		// 				}
-		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateSuspect, true)
-		// 				return
-		// 			case StateFailed:
-		// 				if incomingMemberEntry.ID == s.selfID {
-		// 					// If the incoming entry is for self, bump incarnation to refute failed
-		// 					s.selfBumpIncarnation()
-		// 					return
-		// 				}
-		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateFailed, true)
-		// 				return
-		// 			case StateLeft:
-		// 				s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateLeft, true)
-		// 				return
-		// 			}
-		// 			return
-		// 		} else if (int(incomingMemberEntry.State) == int(existingEntry.State)) && (incomingMemberEntry.State == StateAlive) {
-		// 			log.Printf(colors.Green+"Received heartbeat for Alive entry: %+v\n"+colors.Reset, incomingMemberEntry)
-		// 			s.apply(incomingMemberEntry.ID, incomingMemberEntry.Incarnation, StateAlive, false) // No version bump for Alive->Alive (heartbeat)
-		// 		}
-		// 	}
-		// }
 	} else {
 		// New entry, add it to the membership list
 		log.Print(colors.Yellow+"New entry, adding to membership list", incomingMemberEntry, "\n"+colors.Reset)

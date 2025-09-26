@@ -102,6 +102,16 @@ func (l *Loop) recvLoop(recvBuf int) {
 
 		// TODO: log who sent me ping or ack
 		// withTS := l.St.ConvertFromWithoutTimestamps(msg.List)
+
+		// close recv loop if self entry state is Left
+		membershipList, selfID := l.St.Snapshot()
+		for _, member := range membershipList {
+			if member.ID == selfID && member.State == store.StateLeft {
+				log.Println("self entry is marked Left; exiting pingack recv loop")
+				return
+			}
+		}
+
 		switch msg.Type {
 		case wire.MsgPing:
 			// merge sender's view then reply ACK (echo nonce)

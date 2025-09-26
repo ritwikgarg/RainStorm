@@ -95,6 +95,15 @@ func (l *Loop) recvLoop(recvBuf int) {
 			l.OnConfig(*msg.Cfg)
 		}
 
+		// close recv loop if self entry state is Left
+		membershipList, selfID := l.St.Snapshot()
+		for _, member := range membershipList {
+			if member.ID == selfID && member.State == store.StateLeft {
+				log.Println("self entry is marked Left; exiting gossip recv loop")
+				return
+			}
+		}
+
 		switch msg.Type {
 		case wire.MsgGossip, wire.MsgPing, wire.MsgAck: // accepts ping/ack to handle incoming messages during protocol switch
 			l.St.MergeFullList(msg.List, "gossip recv loop")

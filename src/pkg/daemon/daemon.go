@@ -196,6 +196,27 @@ func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
 }
 
 func (d *Daemon) adminHTTP(addr string) {
+
+	type apiMember struct {
+		ID          string `json:"id"`
+		Incarnation uint64 `json:"incarnation"`
+		State       string `json:"state"`
+		LastUpdate  string `json:"last_update"`
+	}
+
+	toAPI := func(list []store.MemberEntry) []apiMember {
+		out := make([]apiMember, 0, len(list))
+		for _, e := range list {
+			out = append(out, apiMember{
+				ID:          e.ID.NodeIDToString(),
+				Incarnation: e.Incarnation,
+				State:       fmt.Sprint(e.State), // relies on fmt for enum; OK for APIs
+				LastUpdate:  e.LastUpdate.Format("2006-01-02 15:04:05"),
+			})
+		}
+		return out
+	}
+
 	// GET returns the DTO (cluster knobs only)
 	http.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
 		d.cfgMu.RLock()
@@ -241,6 +262,125 @@ func (d *Daemon) adminHTTP(addr string) {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(membershipList)
+	})
+
+	// GET /list_mem  -> full membership list (pretty simple JSON)
+	http.HandleFunc("/list_mem", func(w http.ResponseWriter, r *http.Request) {
+		list, _ := d.st.Snapshot()
+		_ = json.NewEncoder(w).Encode(toAPI(list))
+	})
+
+	// GET /list_self -> self node id
+	http.HandleFunc("/list_self", func(w http.ResponseWriter, r *http.Request) {
+		id := d.st.SelfID().NodeIDToString()
+		_ = json.NewEncoder(w).Encode(map[string]string{"self_id": id})
+	})
+
+	// GET /display_suspects -> only suspected nodes
+	http.HandleFunc("/display_suspects", func(w http.ResponseWriter, r *http.Request) {
+		list, _ := d.st.Snapshot()
+		suspects := make([]store.MemberEntry, 0, len(list))
+		for _, e := range list {
+			if e.State == store.StateSuspect {
+				suspects = append(suspects, e)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(toAPI(suspects))
+	})
+
+	// GET /display_protocol -> <{gossip|pingack}, {suspect|nosuspect}>
+	http.HandleFunc("/display_protocol", func(w http.ResponseWriter, r *http.Request) {
+		d.cfgMu.RLock()
+		mode := d.cfg.Mode
+		sus := "enabled"
+		if d.cfg.TSuspect == 0 {
+			sus = "disabled"
+		}
+		d.cfgMu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"protocol":  string(mode),
+			"suspicion": sus,
+		})
+	})
+
+	// POST /switch  body: {"protocol":"gossip"|"pingack","suspicion":"suspect"|"nosuspect"}
+	type switchReq struct {
+		Protocol      string `json:"protocol"`
+		Suspicion     string `json:"suspicion"`
+		SuspicionTime string `json:"suspicion_time,omitempty"` // optional, e.g. "3ms"
+	}
+
+	http.HandleFunc("/switch", func(w http.ResponseWriter, r *http.Request) {
+		var req switchReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		// Build a complete DTO from current config, then tweak just the two fields
+		d.cfgMu.RLock()
+		dto := d.cfg.ToDTO()
+		d.cfgMu.RUnlock()
+
+		// protocol
+		//p can be either "gossip" or "pingack"
+		p := strings.ToLower(strings.TrimSpace(req.Protocol))
+		if p != "gossip" && p != "pingack" {
+			http.Error(w, "protocol must be one of: gossip, pingack", http.StatusBadRequest)
+			return
+		}
+		dto.Mode = p
+
+		// suspicion
+		s := strings.ToLower(strings.TrimSpace(req.Suspicion))
+		t := strings.TrimSpace(req.SuspicionTime)
+		log.Printf("admin /switch: protocol=%s suspicion=%s suspicion_time=%s dto_stime=%s", p, s, t, dto.TSuspect)
+
+		switch s {
+		case "enabled":
+			if t == "" {
+				http.Error(w, "suspicion_time is required when enabling suspicion", http.StatusBadRequest)
+				return
+			}
+			if t != "" {
+				// parse and override TSuspect if provided
+				dur, err := time.ParseDuration(t)
+				if err != nil || dur <= 0 {
+					http.Error(w, "invalid suspicion_time, must be a positive duration like '3000ms'", http.StatusBadRequest)
+					return
+				}
+				dto.TSuspect = dur.String()
+			}
+
+		case "disabled":
+			dto.TSuspect = "0ms"
+		default:
+			http.Error(w, "suspicion must be one of: enabled, disabled", http.StatusBadRequest)
+			return
+		}
+
+		// Apply locally with version bump; piggyback via the loops
+		d.cfgMu.Lock()
+		prev := d.cfg
+		changed, err := d.cfg.BumpAndApplyLocal(dto)
+		next := d.cfg
+		d.cfgMu.Unlock()
+
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if changed {
+			log.Printf(colors.Cyan+"switch: protocol=%s suspicion=%s -> version %d"+colors.Reset, dto.Mode, s, next.Version)
+			d.applyRuntime(prev, next)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"protocol":       dto.Mode,
+			"suspicion":      s,
+			"suspicion_time": dto.TSuspect,
+			"new_version":    next.Version,
+			"effectiveDTO":   next.ToDTO(),
+		})
 	})
 
 	log.Printf("admin http listening on %s", addr)
@@ -328,10 +468,17 @@ func (d *Daemon) joinCluster(introducerAddr string) {
 
 		// apply config from introducer (ignore ours)
 		d.cfgMu.Lock()
-		_, err = d.cfg.ApplyRemote(resp.ConfigDTO)
+		prev := d.cfg
+		changed, err := d.cfg.ApplyRemote(resp.ConfigDTO)
+		next := d.cfg
 		d.cfgMu.Unlock()
 		if err != nil {
 			log.Printf("bad config from introducer: %v", err)
+		}
+
+		if changed {
+			log.Printf(colors.Cyan+"received config change from Introducer: version %d"+colors.Reset, next.Version)
+			d.applyRuntime(prev, next)
 		}
 
 		// withTS := d.st.ConvertFromWithoutTimestamps(resp.List)
@@ -365,3 +512,5 @@ func loadConfig(path string) (config.ConfigDTO, error) {
 	}
 	return dto, nil
 }
+
+//---------------------------------------------------------------------------------------
