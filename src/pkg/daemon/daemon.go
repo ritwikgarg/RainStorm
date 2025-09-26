@@ -38,11 +38,33 @@ type Daemon struct {
 	cfgMu sync.RWMutex // central lock for live config
 }
 
+// resolve hostname:port (or ip:port) to netip.AddrPort
+func resolveAddrPortUDP(s string) (netip.AddrPort, error) {
+	ua, err := net.ResolveUDPAddr("udp", s)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	if ua == nil || ua.IP == nil {
+		return netip.AddrPort{}, fmt.Errorf("could not resolve %q to an IP", s)
+	}
+	ip, ok := netip.AddrFromSlice(ua.IP)
+	if !ok {
+		return netip.AddrPort{}, fmt.Errorf("bad IP bytes for %q", s)
+	}
+	return netip.AddrPortFrom(ip, uint16(ua.Port)), nil
+}
+
 func Run(cfg config.Config) (*Daemon, error) {
-	ap, err := netip.ParseAddrPort(strings.TrimSpace(cfg.SelfAddr))
+	//ap, err := netip.ParseAddrPort(strings.TrimSpace(cfg.SelfAddr))
+	//if err != nil {
+	//	return nil, fmt.Errorf("invalid self addr: %w", err)
+	//}
+
+	ap, err := resolveAddrPortUDP(strings.TrimSpace(cfg.SelfAddr))
 	if err != nil {
 		return nil, fmt.Errorf("invalid self addr: %w", err)
 	}
+
 	endpoint := &nodeid.Endpoint{IP: ap.Addr(), Port: ap.Port()}
 	selfNodeID := nodeid.New(*endpoint)
 
