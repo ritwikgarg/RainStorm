@@ -401,7 +401,7 @@ func (s *Store) PrintSnapshot() {
 	}
 
 	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
-	log.Printf("== %s @ %s ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"))
+	log.Printf("== %s @ %s  -> Total Count: %d ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"), len(membershipList))
 	for _, m := range membershipList {
 		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
 			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
