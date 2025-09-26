@@ -67,9 +67,9 @@ func Defaults() Config {
 		PingFanout:   1,
 		GossipPeriod: 3000 * time.Millisecond,
 		GossipFanout: 1,
-		TSuspect:     10000 * time.Millisecond,
-		TFail:        10000 * time.Millisecond,
-		TCleanup:     10000 * time.Millisecond,
+		TSuspect:     20000 * time.Millisecond,
+		TFail:        20000 * time.Millisecond,
+		TCleanup:     20000 * time.Millisecond,
 		DropRateRecv: 0.0,
 
 		// local bootstrap
