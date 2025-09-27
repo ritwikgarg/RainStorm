@@ -63,7 +63,7 @@ func Defaults() Config {
 		// propagated
 		Version: 1,
 		Mode:    ModePingAck,
-		//Mode:      ModePingAck,
+		//Mode:      ModeGossip,
 		PingEvery: 500 * time.Millisecond,
 		//AckTimeout:   250 * time.Millisecond,
 		PingFanout:   3,

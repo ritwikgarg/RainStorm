@@ -73,6 +73,12 @@ func (l *Loop) Close() { close(l.stop) }
 
 func (l *Loop) recvLoop(recvBuf int) {
 	buf := make([]byte, recvBuf)
+
+	// per-second accounting for ACK bytes we SEND from this loop
+	var ackBytesThisSec int
+	lastAckLog := time.Now()
+	// END
+
 	for {
 		select {
 		case <-l.stop:
@@ -130,6 +136,15 @@ func (l *Loop) recvLoop(recvBuf int) {
 				log.Printf("[udp] ack payload=%dB type=%v entries=%d", len(b), msg.Type, len(msg.List))
 
 				_ = l.Net.WriteTo(b, from)
+
+				// account & log per second
+				ackBytesThisSec += len(b)
+				if time.Since(lastAckLog) >= time.Second {
+					log.Printf("[udp] ack throughput: %d B/s", ackBytesThisSec)
+					ackBytesThisSec = 0
+					lastAckLog = time.Now()
+				}
+				// END
 			}
 
 		case wire.MsgAck:
@@ -150,6 +165,11 @@ func (l *Loop) pingLoop() {
 	defer ticker.Stop()
 
 	lastPeriod := l.PingEvery
+
+	// per-second accounting for PING bytes we SEND from this loop
+	var pingBytesThisSec int
+	lastPingLog := time.Now()
+	// END
 
 	for {
 		select {
@@ -193,6 +213,15 @@ func (l *Loop) pingLoop() {
 							_ = l.Net.WriteTo(b, to)
 							// Track this ping for this target addr
 							l.Inflight.Add(nonce, tSuspect, addr)
+
+							// account & log per second
+							pingBytesThisSec += len(b)
+							if time.Since(lastPingLog) >= time.Second {
+								log.Printf("[udp] ping throughput: %d B/s", pingBytesThisSec)
+								pingBytesThisSec = 0
+								lastPingLog = time.Now()
+							}
+							// END
 						}
 					}
 				}
