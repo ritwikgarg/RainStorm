@@ -30,7 +30,8 @@ func (s *GrepService) Run(req *Request, res *Response) error {
 	machineIndex := getMachineIndex()
 
 	// Compute log file name for this machine
-	logFileName := fmt.Sprintf("../logs/vm%d.log", machineIndex)
+	//logFileName := fmt.Sprintf("../logs/vm%d.log", machineIndex)
+	logFileName := fmt.Sprintf("/home/mp2/dgm-g33/src/pkg/memberd/out.log")
 
 	// Build full command: append log file at the end
 	fullCmd := fmt.Sprintf("%s %s", req.Command, logFileName)
