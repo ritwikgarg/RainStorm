@@ -3,8 +3,10 @@ package suspicion
 import (
 	"dgm-g33/pkg/protocol/common"
 	"dgm-g33/pkg/store"
+	"log" // NEW
 	"os"
 	"sync"
+	"sync/atomic" // NEW
 	"time"
 )
 
@@ -17,6 +19,8 @@ type Manager struct {
 	UsePingTimeout bool             // only handle inflight expirations in PingAck mode
 	Inflight       *common.Inflight // shared inflight (can be nil)
 	stop           chan struct{}
+
+	failMarksThisSecond int64 // NEW: per-second fail mark counter
 }
 
 func (m *Manager) Run() {
@@ -28,6 +32,9 @@ func (m *Manager) Run() {
 	ticker := time.NewTicker(tickerInterval) // based on initial config
 	// m.mu.RUnlock()
 	defer ticker.Stop()
+
+	rateTick := time.NewTicker(time.Second) // NEW: once/second meter
+	defer rateTick.Stop()
 
 	for {
 		select {
@@ -50,6 +57,10 @@ func (m *Manager) Run() {
 			if useTO && m.Inflight != nil {
 				m.reapInflight(now)
 			}
+
+		case <-rateTick.C: // NEW: report and reset
+			n := atomic.SwapInt64(&m.failMarksThisSecond, 0)
+			log.Printf("[suspicion] fail_marks=%d /s", n)
 		}
 	}
 }
@@ -93,6 +104,7 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 				m.St.RemoveEntry(e.ID)
 			} else if (age >= tSuspect+tFail) && (e.State == store.StateAlive || e.State == store.StateSuspect) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+				atomic.AddInt64(&m.failMarksThisSecond, 1) // NEW: count transition to Failed
 			} else if (age >= tSuspect) && (e.State == store.StateAlive) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
 			}
@@ -102,6 +114,7 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 				m.St.RemoveEntry(e.ID)
 			} else if (age >= tFail) && (e.State != store.StateFailed) {
 				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+				atomic.AddInt64(&m.failMarksThisSecond, 1) // NEW: count transition to Failed
 			}
 		}
 	}
@@ -126,6 +139,7 @@ func (m *Manager) reapInflight(now time.Time) {
 			if e.ID.EP.EndpointToString() == rec.Addr {
 				if suspicionDisabled {
 					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+					atomic.AddInt64(&m.failMarksThisSecond, 1) // NEW
 				} else {
 					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
 				}
