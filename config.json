@@ -1,12 +1,12 @@
 {
   "version": 1,
   "mode": "gossip",
-  "ping_every": "500ms",
-  "ping_fanout": 3,
-  "gossip_period": "500ms",
+  "ping_every": "200ms",
+  "ping_fanout": 1,
+  "gossip_period": "300ms",
   "gossip_fanout": 3,
-  "t_suspect": "4000ms",
-  "t_fail": "4000ms",
-  "t_cleanup": "2000ms",
+  "t_suspect": "1000ms",
+  "t_fail": "2000ms",
+  "t_cleanup": "3000ms",
   "drop_rate_recv": 0.0
 }
