@@ -125,6 +125,10 @@ func (l *Loop) recvLoop(recvBuf int) {
 				reply.Cfg = &dto
 			}
 			if b, err := wire.EncodeMessage(reply); err == nil {
+
+				// payload length (exact)
+				log.Printf("[udp] ack payload=%dB type=%v entries=%d", len(b), msg.Type, len(msg.List))
+
 				_ = l.Net.WriteTo(b, from)
 			}
 
@@ -181,6 +185,10 @@ func (l *Loop) pingLoop() {
 
 					l.St.PrintTable(fmt.Sprint("going to ping =>", addr))
 					if b, err := wire.EncodeMessage(ping); err == nil {
+
+						// payload length (exact)
+						log.Printf("[udp] ping payload=%dB type=%v entries=%d", len(b), ping.Type, len(ping.List))
+
 						if to, err := net.ResolveUDPAddr("udp", addr); err == nil {
 							_ = l.Net.WriteTo(b, to)
 							// Track this ping for this target addr

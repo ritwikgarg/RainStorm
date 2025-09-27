@@ -148,6 +148,10 @@ func (l *Loop) gossipLoop() {
 				}
 
 				if b, err := wire.EncodeMessage(msg); err == nil {
+
+					// payload length (exact)
+					log.Printf("[udp] gossip payload=%dB type=%v entries=%d", len(b), msg.Type, len(msg.List))
+
 					for i := 0; i < k; i++ {
 						l.St.PrintTable(fmt.Sprint("going to gossip =>", peers[perm[i]]))
 						if to, err := net.ResolveUDPAddr("udp", peers[perm[i]]); err == nil {
