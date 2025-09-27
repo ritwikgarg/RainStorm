@@ -37,6 +37,7 @@ func (m *Manager) Run() {
 	defer rateTick.Stop()
 
 	for {
+		log.Printf("Scanner: %s", time.Now().String())
 		select {
 		case <-m.stop:
 			return
