@@ -7,6 +7,6 @@
   "gossip_fanout": 1,
   "t_suspect": "1000ms",
   "t_fail": "2000ms",
-  "t_cleanup": "3000ms",
+  "t_cleanup": "90000ms",
   "drop_rate_recv": 0.0
 }

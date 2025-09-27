@@ -71,7 +71,7 @@ func Defaults() Config {
 		GossipFanout: 1,
 		TSuspect:     00000 * time.Millisecond,
 		TFail:        2000 * time.Millisecond,
-		TCleanup:     3000 * time.Millisecond,
+		TCleanup:     90000 * time.Millisecond,
 		DropRateRecv: 0.0,
 
 		// local bootstrap

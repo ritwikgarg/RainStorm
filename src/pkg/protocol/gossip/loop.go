@@ -181,6 +181,7 @@ func (l *Loop) gossipLoop() {
 }
 
 func (l *Loop) shouldDrop() bool {
+	//log.Printf("Fail: DropRateRecv=%v", l.DropRateRecv)
 	return l.DropRateRecv > 0 && rand.Float64() < l.DropRateRecv
 }
 
