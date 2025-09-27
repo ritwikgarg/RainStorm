@@ -1,93 +1,190 @@
 # DGM-G33
 
+Distributed Group Membership (DGM) - Group 33
+
+## Overview
+DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. This codebase is designed for educational and research purposes in distributed systems courses.
+
+## Features
+* **Group Membership:** Each VM maintains a membership list and updates it using gossip protocols.
+* **Failure Detection:** Nodes periodically ping each other and use suspicion mechanisms to detect failures.
+* **Gossip Protocol:** Membership and state changes are propagated efficiently using gossip-based communication.
+* **Configurable:** System behavior is controlled via a central `config.json` file and command-line flags.
 
 
-## Getting started
-
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## Directory Structure
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.engr.illinois.edu/distributed-systems/dgm-g33.git
-git branch -M main
-git push -uf origin main
+src/                   # Source code
+  pkg/
+    memberd/           # Main membership daemon
+    protocol/          # Gossip and ping/ack protocols
+    store/             # Membership store
+    suspicion/         # Failure suspicion manager
+    test/              # Test harness and utilities
+    transport/         # UDP transport layer
+    utils/             # Utility functions
+    wire/              # Wire protocol and encoding
+  go.mod               # Go module file
+
+setup/                 # Scripts for VM setup and orchestration
+  setup.bash           # Local setup script
+  vm_setup.bash        # VM setup automation
+  start_server.bash    # Start membership server
+  kill.bash            # Kill all running processes
+
+config.json            # System configuration file
+README.md              # Project documentation
+run.sh                 # Run script
+vm_script_run.sh       # VM orchestration script
 ```
 
-## Integrate with your tools
 
-- [ ] [Set up project integrations](https://gitlab.engr.illinois.edu/distributed-systems/dgm-g33/-/settings/integrations)
+## Getting Started
 
-## Collaborate with your team
+To get started with DGM-G33, follow these steps:
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### Clone the Repository
+```
+git clone <your-repo-url>
+cd dgm-g33
+```
 
-## Test and Deploy
+### Installation & Setup
 
-Use the built-in continuous integration in GitLab.
+#### Prerequisites
+- Go 1.18+
+- Bash (for setup scripts)
+- Access to multiple VMs or containers (recommended for distributed testing)
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+#### Install Dependencies
+```
+cd src
+# Install Go dependencies
+go mod tidy
+```
+## How to Run
 
-***
+### 1. VM Setup & Run
+Use the provided scripts in the `setup/` directory to initialize and start the system:
+```
+# Setup VMs and environment
+bash setup/vm_setup.bash
+# Start the server
+bash setup/start_server.bash
+```
 
-# Editing this README
+On each VM, run the setup script to install dependencies and clone the repo:
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```
+cd setup
+bash setup.bash
+```
 
-## Suggestions for a good README
+Or, to automate setup and startup across all VMs from one machine:
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+```
+bash vm_setup.bash setup   # Setup all VMs
+bash vm_setup.bash start   # Start servers on all VMs
+```
 
-## Name
-Choose a self-explaining name for your project.
+### 2. Start the Membership Daemon
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+If the automation scripts were run, the membership daemon will already be running on each VM. You can attach to the session (if using tmux):
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+```
+sudo tmux -S /tmp/tmux-cs-425-mp2.sock attach-session -t cs-425-shared-mp2
+```
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Or run directly:
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+```
+cd src/pkg/memberd
+--> if introducer:
+    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/dgm-g33/src/pkg/memberd && go run main.go -is-introducer"
+--> else:
+    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/dgm-g33/src/pkg/memberd && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
+```
+
+### 3. Monitor Membership & Failures
+
+Membership and failure events are logged and can be monitored via the daemon output. Configuration is managed via `config.json` and command-line flags.
 
 ## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+- Configuration is managed via `config.json`.
+- Main entry points are in `src/pkg/memberd/main.go` and `src/pkg/test/main.go`.
+- Membership, gossip, and failure detection logic are in `src/pkg/protocol/`, `src/pkg/store/`, and `src/pkg/suspicion/`.
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+## Ports Information
+
+- **5000:** Application port. Each node runs its main membership and gossip protocol on this port.
+- **6000:** Introducer port. Used for new nodes joining the group; the introducer listens here for join requests.
+- **8080:** HTTP server port. Used for changing configuration parameters at runtime via HTTP requests.
+
+## API Endpoints
+
+The HTTP server (port 8080) exposes several endpoints for monitoring and controlling the distributed group membership system. Example usage with `curl`:
+
+--> Example VM address used here: `http://fa25-cs425-3301.cs.illinois.edu:8080`
+
+- **Get current configuration:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/get | python -m json.tool --sort-keys
+  ```
+- **Set configuration (from deployed config.json file):**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/set | python -m json.tool --sort-keys
+  ```
+- **List all members:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/list_mem | python -m json.tool --sort-keys
+  ```
+- **List self information:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/list_self | python -m json.tool --sort-keys
+  ```
+- **Display suspected failed nodes:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/display_suspects | python -m json.tool --sort-keys
+  ```
+- **Display protocol information:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/display_protocol | python -m json.tool --sort-keys
+  ```
+- **Leave the group:**
+  ```sh
+  curl http://fa25-cs425-3301.cs.illinois.edu:8080/leave | python -m json.tool --sort-keys
+  ```
+- **Switch protocol/suspicion settings:**
+  **To switch to pingack protocol with suspicion disabled:**
+  ```sh
+  curl -s -X POST http://fa25-cs425-3301.cs.illinois.edu:8080/switch -d '{"protocol":"pingack","suspicion":"disabled"}' -H 'content-type: application/json' | python -m json.tool --sort-keys
+  ```
+  To switch to gossip protocol with suspicion disabled:
+  ```sh
+  curl -s -X POST http://fa25-cs425-3301.cs.illinois.edu:8080/switch -d '{"protocol":"gossip","suspicion":"disabled"}' -H 'content-type: application/json' | python -m json.tool --sort-keys
+  ```
+  To enable suspicion with a custom suspicion time (e.g., 1s) for pingack protocol:
+  ```sh
+  curl -s -X POST http://fa25-cs425-3301.cs.illinois.edu:8080/switch -d '{"protocol":"pingack","suspicion":"enabled","suspicion_time":"1s"}' -H 'content-type: application/json' | python -m json.tool --sort-keys
+  ```
+  To enable suspicion with a custom suspicion time (e.g., 1s) for gossip protocol:
+  ```sh
+  curl -s -X POST http://fa25-cs425-3301.cs.illinois.edu:8080/switch -d '{"protocol":"gossip","suspicion":"enabled","suspicion_time":"1s"}' -H 'content-type: application/json' | python -m json.tool --sort-keys
+  ```
+These endpoints allow you to query and modify the system state, view membership and suspicion lists, and control protocol settings at runtime.
 
 ## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+Contributions are welcome!
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+## Authors & Acknowledgments
+- Group 33, Distributed Systems (CS 425), Fall 2025
+- Special thanks to course staff and contributors
 
 ## License
-For open source projects, say how it is licensed.
+This project is for educational use only.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+## Project Status
+Actively maintained for the Fall 2025 semester.

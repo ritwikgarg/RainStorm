@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+#set -euo pipefail
 
 TMUX_SESSION="cs-425-shared-mp2"
 TMUX_SOCKET="/tmp/tmux-cs-425-mp2.sock"
