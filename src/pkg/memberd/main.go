@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	log.SetFlags(log.Lshortfile | log.Ltime)
+	log.SetFlags(log.Lshortfile | log.Lmicroseconds)
 
 	cfg, err := config.LoadFromFlags()
 	if err != nil {
