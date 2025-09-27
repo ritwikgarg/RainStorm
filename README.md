@@ -6,10 +6,10 @@ Distributed Group Membership (DGM) - Group 33
 DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. This codebase is designed for educational and research purposes in distributed systems courses.
 
 ## Features
-* **Group Membership:** Each VM maintains a membership list and updates it using gossip protocols.
+* **Group Membership:** Each VM maintains a membership list and updates it using gossip/pingack protocols.
 * **Failure Detection:** Nodes periodically ping each other and use suspicion mechanisms to detect failures.
-* **Gossip Protocol:** Membership and state changes are propagated efficiently using gossip-based communication.
-* **Configurable:** System behavior is controlled via a central `config.json` file and command-line flags.
+* **Gossip/PingACK Protocol:** Membership and state changes are propagated efficiently using gossip-style and piggy-back communication.
+* **Configurable:** System behavior is controlled via a central `config.json` file and also from command-line flags.
 
 
 ## Directory Structure
