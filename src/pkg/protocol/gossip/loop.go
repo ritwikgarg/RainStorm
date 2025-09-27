@@ -120,10 +120,9 @@ func (l *Loop) gossipLoop() {
 	lastPeriod := l.GossipPeriod
 
 	// --- simple TX meter (bytes/second) --- //
-	rateTick := time.NewTicker(time.Second) //
-	defer rateTick.Stop()                   //
-	var bytesThisSecond int64               //
-	// -------------------------------------- //
+	rateTick := time.NewTicker(time.Second)
+	defer rateTick.Stop()
+	var bytesThisSecond int64
 
 	for {
 		select {
@@ -155,8 +154,7 @@ func (l *Loop) gossipLoop() {
 
 				if b, err := wire.EncodeMessage(msg); err == nil {
 
-					// payload length (exact)
-					log.Printf("[udp] gossip payload=%dB type=%v entries=%d", len(b), msg.Type, len(msg.List))
+					//log.Printf("[udp] gossip payload=%dB type=%v entries=%d", len(b), msg.Type, len(msg.List))
 
 					for i := 0; i < k; i++ {
 						l.St.PrintTable(fmt.Sprint("going to gossip =>", peers[perm[i]]))
@@ -176,7 +174,7 @@ func (l *Loop) gossipLoop() {
 			}
 
 		case <-rateTick.C: // NEW: once per second, report and reset
-			log.Printf("[gossip] tx_payload=%d B/s", bytesThisSecond)
+			//log.Printf("[gossip] tx_payload=%d B/s", bytesThisSecond)
 			bytesThisSecond = 0
 		}
 	}
