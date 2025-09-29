@@ -3,7 +3,7 @@
 Distributed Group Membership (DGM) - Group 33
 
 ## Overview
-DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack protocols, and gossip-style dissemination of membership information.
+DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
 ## Features
 * **Group Membership:** Each VM maintains a membership list and updates it using gossip/pingack protocols.
 * **Failure Detection:** Nodes periodically ping each other and use suspicion mechanisms to detect failures.

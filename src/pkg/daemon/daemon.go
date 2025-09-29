@@ -289,7 +289,11 @@ func (d *Daemon) adminHTTP(addr string) {
 	// GET /list_mem  -> full membership list (pretty simple JSON)
 	http.HandleFunc("/list_mem", func(w http.ResponseWriter, r *http.Request) {
 		list, _ := d.st.Snapshot()
-		_ = json.NewEncoder(w).Encode(toAPI(list))
+		response := map[string]interface{}{
+			"members": toAPI(list),
+			"count":   len(list),
+		}
+		_ = json.NewEncoder(w).Encode(response)
 	})
 
 	// GET /list_self -> self node id
