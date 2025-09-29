@@ -6,9 +6,9 @@ Distributed Group Membership (DGM) - Group 33
 DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
 ## Features
 * **Group Membership:** Each VM maintains a membership list and updates it using gossip/pingack protocols.
-* **Failure Detection:** Nodes periodically ping each other and use suspicion mechanisms to detect failures.
-* **Gossip/PingACK Protocol:** Membership and state changes are propagated efficiently using gossip-style and piggy-back communication.
-* **Configurable:** System behavior is controlled via a central `config.json` file and also from command-line flags.
+* **Failure Detection:** Nodes periodically ping/gossip to each other and use suspicion mechanisms to detect failures.
+* **Gossip/PingACK Protocol:** Membership and state changes are propagated efficiently using piggy-back communication.
+* **Configurable:** System parameters are controlled via a central `config.json` file and also from command-line flags.
 
 
 ## Directory Structure
@@ -20,7 +20,6 @@ src/                   # Source code
     protocol/          # Gossip and ping/ack protocols
     store/             # Membership store
     suspicion/         # Failure suspicion manager
-    test/              # Test harness and utilities
     transport/         # UDP transport layer
     utils/             # Utility functions
     wire/              # Wire protocol and encoding
@@ -34,8 +33,7 @@ setup/                 # Scripts for VM setup and orchestration
 
 config.json            # System configuration file
 README.md              # Project documentation
-run.sh                 # Run script
-vm_script_run.sh       # VM orchestration script
+MP2_Report_G33         # Project Report
 ```
 
 
@@ -112,14 +110,14 @@ Membership and failure events are logged and can be monitored via the daemon out
 ## Usage
 
 - Configuration is managed via `config.json`.
-- Main entry points are in `src/pkg/memberd/main.go` and `src/pkg/test/main.go`.
+- Main entry point is in `src/pkg/memberd/main.go`.
 - Membership, gossip, and failure detection logic are in `src/pkg/protocol/`, `src/pkg/store/`, and `src/pkg/suspicion/`.
 
 ## Ports Information
 
-- **5000:** Application port. Each node runs its main membership and gossip protocol on this port.
-- **6000:** Introducer port. Used for new nodes joining the group; the introducer listens here for join requests.
-- **8080:** HTTP server port. Used for changing configuration parameters at runtime via HTTP requests.
+- **5000:** Application port (UDP). Each node runs its main membership and gossip protocol on this port.
+- **6000:** Introducer port (TCP). Used for new nodes joining the group; the introducer listens here for join requests.
+- **8080:** HTTP server port (TCP). Used for changing configuration parameters at runtime via HTTP requests.
 
 ## API Endpoints
 
