@@ -1,9 +1,9 @@
-# DGM-G33
+# hydfs-g33
 
 Distributed Group Membership (DGM) - Group 33
 
 ## Overview
-DGM-G33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
+hydfs-g33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
 ## Features
 * **Group Membership:** Each VM maintains a membership list and updates it using gossip/pingack protocols.
 * **Failure Detection:** Nodes periodically ping/gossip to each other and use suspicion mechanisms to detect failures.
@@ -39,12 +39,12 @@ MP2_Report_G33         # Project Report
 
 ## Getting Started
 
-To get started with DGM-G33, follow these steps:
+To get started with hydfs-g33, follow these steps:
 
 ### Clone the Repository
 ```
 git clone <your-repo-url>
-cd dgm-g33
+cd hydfs-g33
 ```
 
 ### Installation & Setup
@@ -96,11 +96,11 @@ sudo tmux -S /tmp/tmux-cs-425-mp2.sock attach-session -t cs-425-shared-mp2
 Or run directly:
 
 ```
-cd src/pkg/memberd
+cd src/membership/memberd
 --> if introducer:
-    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/dgm-g33/src/pkg/memberd && go run main.go -is-introducer"
+    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/hydfs-g33/src/membership/memberd && go run main.go -is-introducer"
 --> else:
-    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/dgm-g33/src/pkg/memberd && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
+    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/hydfs-g33/src/membership/memberd && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
 ```
 
 ### 3. Monitor Membership & Failures
@@ -110,8 +110,8 @@ Membership and failure events are logged and can be monitored via the daemon out
 ## Usage
 
 - Configuration is managed via `config.json`.
-- Main entry point is in `src/pkg/memberd/main.go`.
-- Membership, gossip, and failure detection logic are in `src/pkg/protocol/`, `src/pkg/store/`, and `src/pkg/suspicion/`.
+- Main entry point is in `src/membership/memberd/main.go`.
+- Membership, gossip, and failure detection logic are in `src/membership/protocol/`, `src/membership/store/`, and `src/membership/suspicion/`.
 
 ## Ports Information
 

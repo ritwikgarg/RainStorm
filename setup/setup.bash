@@ -50,8 +50,8 @@ ssh-add "$SSH_KEY"
 # ---------------------------
 echo "[4/4] Cloning/updating repo..."
 TARGET_DIR="/home/mp2"
-REPO_DIR="dgm-g33"
-REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/dgm-g33.git"
+REPO_DIR="hydfs-g33"
+REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"
 sudo chmod 777 "$TARGET_DIR"

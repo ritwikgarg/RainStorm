@@ -41,8 +41,8 @@ fi
 # 2) Ensure repo is current
 # ---------------------------
 TARGET_DIR="/home/mp2"
-REPO_DIR="dgm-g33"
-REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/dgm-g33.git"
+REPO_DIR="hydfs-g33"
+REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"
 sudo chmod 777 "$TARGET_DIR"
@@ -64,7 +64,7 @@ git checkout -f main || true
 # ---------------------------
 TMUX_SESSION="cs-425-shared-mp2"
 TMUX_SOCKET="/tmp/tmux-cs-425-mp2.sock"
-SRC_DIR="$TARGET_DIR/$REPO_DIR/src/pkg/memberd"
+SRC_DIR="$TARGET_DIR/$REPO_DIR/src/membership/memberd"
 
 echo "Killing any prior tmux server (if present)..."
 sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
