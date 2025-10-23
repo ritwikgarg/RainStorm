@@ -3,6 +3,7 @@ package suspicion
 import (
 	"hydfs-g33/membership/protocol/common"
 	"hydfs-g33/membership/store"
+	"hydfs-g33/types"
 	"log"
 	"os"
 	"sync"
@@ -74,7 +75,7 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 
 	// self state becomes Left, skip processing
 	for _, e := range entries {
-		if e.ID == selfID && e.State == store.StateLeft {
+		if e.ID == selfID && e.State == types.StateLeft {
 			age := now.Sub(e.LastUpdate)
 			if age >= tCleanup {
 				//m.St.RemoveEntry(e.ID)
@@ -89,7 +90,7 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 	for _, e := range entries {
 		age := now.Sub(e.LastUpdate)
 
-		if (e.State == store.StateLeft) && (age >= tCleanup) {
+		if (e.State == types.StateLeft) && (age >= tCleanup) {
 			m.St.RemoveEntry(e.ID)
 			continue
 		}
@@ -103,18 +104,18 @@ func (m *Manager) scanOnce(now time.Time, tSuspect, tFail, tCleanup time.Duratio
 			// Checking states as well so that we don't repeatedly set the same state again and again
 			if age >= tSuspect+tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
-			} else if (age >= tSuspect+tFail) && (e.State == store.StateAlive || e.State == store.StateSuspect) {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+			} else if (age >= tSuspect+tFail) && (e.State == types.StateAlive || e.State == types.StateSuspect) {
+				m.St.ApplyLocked(e.ID, e.Incarnation, types.StateFailed)
 				atomic.AddInt64(&m.failMarksThisMinute, 1) // count transition to Failed
-			} else if (age >= tSuspect) && (e.State == store.StateAlive) {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+			} else if (age >= tSuspect) && (e.State == types.StateAlive) {
+				m.St.ApplyLocked(e.ID, e.Incarnation, types.StateSuspect)
 			}
 		} else {
 			// Suspicion disabled
 			if age >= tFail+tCleanup {
 				m.St.RemoveEntry(e.ID)
-			} else if (age >= tFail) && (e.State != store.StateFailed) {
-				m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+			} else if (age >= tFail) && (e.State != types.StateFailed) {
+				m.St.ApplyLocked(e.ID, e.Incarnation, types.StateFailed)
 				atomic.AddInt64(&m.failMarksThisMinute, 1) // count transition to Failed
 			}
 		}
@@ -139,10 +140,10 @@ func (m *Manager) reapInflight(now time.Time) {
 		for _, e := range entries {
 			if e.ID.EP.EndpointToString() == rec.Addr {
 				if suspicionDisabled {
-					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateFailed)
+					m.St.ApplyLocked(e.ID, e.Incarnation, types.StateFailed)
 					atomic.AddInt64(&m.failMarksThisMinute, 1) // count transition to Failed
 				} else {
-					m.St.ApplyLocked(e.ID, e.Incarnation, store.StateSuspect)
+					m.St.ApplyLocked(e.ID, e.Incarnation, types.StateSuspect)
 				}
 				break
 			}

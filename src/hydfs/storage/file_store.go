@@ -3,7 +3,7 @@ package storage
 import (
 	"bytes"
 	"fmt"
-	"hydfs-g33/hydfs/internal/logging"
+	"hydfs-g33/hydfs/logging"
 	nodeid "hydfs-g33/membership/node"
 	"io"
 	"os"

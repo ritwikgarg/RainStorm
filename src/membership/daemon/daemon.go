@@ -13,6 +13,7 @@ import (
 	"hydfs-g33/membership/transport"
 	colors "hydfs-g33/membership/utils"
 	"hydfs-g33/membership/wire"
+	"hydfs-g33/types"
 	"log"
 	"net"
 	"net/http"
@@ -226,7 +227,7 @@ func (d *Daemon) adminHTTP(addr string) {
 		LastUpdate  string `json:"last_update"`
 	}
 
-	toAPI := func(list []store.MemberEntry) []apiMember {
+	toAPI := func(list []types.MemberEntry) []apiMember {
 		out := make([]apiMember, 0, len(list))
 		for _, e := range list {
 			out = append(out, apiMember{
@@ -280,7 +281,7 @@ func (d *Daemon) adminHTTP(addr string) {
 		for _, member := range membershipList {
 			if member.ID == d.st.SelfID() {
 				selfIncarnationNumber := member.Incarnation
-				d.st.ApplyLocked(d.st.SelfID(), selfIncarnationNumber+1, store.StateLeft)
+				d.st.ApplyLocked(d.st.SelfID(), selfIncarnationNumber+1, types.StateLeft)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(membershipList)
@@ -305,9 +306,9 @@ func (d *Daemon) adminHTTP(addr string) {
 	// GET /display_suspects -> only suspected nodes
 	http.HandleFunc("/display_suspects", func(w http.ResponseWriter, r *http.Request) {
 		list, _ := d.st.Snapshot()
-		suspects := make([]store.MemberEntry, 0, len(list))
+		suspects := make([]types.MemberEntry, 0, len(list))
 		for _, e := range list {
-			if e.State == store.StateSuspect {
+			if e.State == types.StateSuspect {
 				suspects = append(suspects, e)
 			}
 		}

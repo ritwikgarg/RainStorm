@@ -8,6 +8,7 @@ import (
 	"hydfs-g33/membership/store"
 	"hydfs-g33/membership/transport"
 	"hydfs-g33/membership/wire"
+	"hydfs-g33/types"
 	"log"
 	"math/rand"
 	"net"
@@ -98,7 +99,7 @@ func (l *Loop) recvLoop(recvBuf int) {
 		// close recv loop if self entry state is Left
 		membershipList, selfID := l.St.Snapshot()
 		for _, member := range membershipList {
-			if member.ID == selfID && member.State == store.StateLeft {
+			if member.ID == selfID && member.State == types.StateLeft {
 				log.Println("self entry is marked Left; exiting gossip recv loop")
 				return
 			}

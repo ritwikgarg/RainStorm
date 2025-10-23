@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"hydfs-g33/hydfs/internal/logging"
-	"hydfs-g33/hydfs/internal/storage"
-	ids "hydfs-g33/hydfs/internal/utils"
+	"hydfs-g33/hydfs/logging"
+	"hydfs-g33/hydfs/storage"
+	ids "hydfs-g33/hydfs/utils"
 	nodeid "hydfs-g33/membership/node"
 )
 
