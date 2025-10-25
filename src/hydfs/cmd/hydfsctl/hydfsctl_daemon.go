@@ -16,8 +16,6 @@ import (
 	"time"
 )
 
-const QUORUM = 2
-
 type client struct {
 	http *http.Client
 	cfg  config.Config
