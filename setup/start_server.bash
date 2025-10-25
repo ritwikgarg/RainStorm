@@ -40,7 +40,7 @@ fi
 # ---------------------------
 # 2) Ensure repo is current
 # ---------------------------
-TARGET_DIR="/home/mp2"
+TARGET_DIR="/home/mp3"
 REPO_DIR="hydfs-g33"
 REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
 
@@ -60,11 +60,11 @@ cd "$REPO_DIR"
 git checkout -f main || true
 
 # ---------------------------
-# 3) Start tmux session running the Go program
+# 3) Start tmux session for running the main daemon
 # ---------------------------
-TMUX_SESSION="cs-425-shared-mp2"
-TMUX_SOCKET="/tmp/tmux-cs-425-mp2.sock"
-SRC_DIR="$TARGET_DIR/$REPO_DIR/src/membership/memberd"
+TMUX_SESSION="cs-425-shared-mp3"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp3.sock"
+SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
 
 echo "Killing any prior tmux server (if present)..."
 sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
@@ -83,6 +83,25 @@ else
     "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 2>&1 | tee out.log"
 #   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
 fi
+
+echo "Tmux session '$TMUX_SESSION' created."
+echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
+
+
+# ---------------------------
+# 4) Start tmux session for running the ctl daemon
+# ---------------------------
+TMUX_SESSION="cs-425-shared-mp3-ctl"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp3-ctl.sock"
+SRC_DIR="$TARGET_DIR/$REPO_DIR/src/ctl"
+
+echo "Killing any prior tmux server (if present)..."
+sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
+
+echo "Creating new tmux session: $TMUX_SESSION"
+
+sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
+    "cd '$SRC_DIR' && go run main.go -is-ctl-client 2>&1 | tee out.log"
 
 echo "Tmux session '$TMUX_SESSION' created."
 echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"

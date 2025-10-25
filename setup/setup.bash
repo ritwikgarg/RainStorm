@@ -46,10 +46,10 @@ fi
 ssh-add "$SSH_KEY"
 
 # ---------------------------
-# 4) Clone or refresh repo in /home/mp2
+# 4) Clone or refresh repo in /home/mp3
 # ---------------------------
 echo "[4/4] Cloning/updating repo..."
-TARGET_DIR="/home/mp2"
+TARGET_DIR="/home/mp3"
 REPO_DIR="hydfs-g33"
 REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
 
