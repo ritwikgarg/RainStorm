@@ -16,6 +16,19 @@ type FSPaths struct {
 // NewFSPaths creates the base directory and ensures the "files" folder exists.
 func NewFSPaths(hyDFSDir string, localDir string) (*FSPaths, error) {
 	filesDir := filepath.Join(hyDFSDir, "files")
+
+	// Check if directories already exist, if they do, delete them and recreate else just create them
+	if _, err := os.Stat(hyDFSDir); err == nil {
+		if err := os.RemoveAll(hyDFSDir); err != nil {
+			return nil, fmt.Errorf("error in remove dir %s: %w", hyDFSDir, err)
+		}
+	}
+	if _, err := os.Stat(localDir); err == nil {
+		if err := os.RemoveAll(localDir); err != nil {
+			return nil, fmt.Errorf("error in remove dir %s: %w", localDir, err)
+		}
+	}
+
 	for _, dir := range []string{hyDFSDir, filesDir, localDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return nil, fmt.Errorf("create dir %s: %w", dir, err)

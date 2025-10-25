@@ -59,7 +59,15 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*HyDFSDa
 	}
 
 	// HTTP server
-	s := &server.HTTPServer{FileStore: fs, Log: lg, SelfNodeID: selfNodeID, Router: router, HTTP: &http.Client{Timeout: 10 * time.Second}, SelfClientSeq: 0}
+	s := &server.HTTPServer{
+		FileStore:     fs,
+		Log:           lg,
+		SelfNodeID:    selfNodeID,
+		Router:        router,
+		HTTP:          &http.Client{Timeout: 10 * time.Second},
+		SelfClientSeq: 0,
+		Config:        cfg,
+	}
 	mux := http.NewServeMux()
 	s.Register(mux)
 

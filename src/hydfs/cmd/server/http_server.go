@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hydfs-g33/config"
 	"hydfs-g33/hydfs/logging"
 	"hydfs-g33/hydfs/ring"
 	"hydfs-g33/hydfs/routing"
@@ -13,8 +14,10 @@ import (
 	ids "hydfs-g33/hydfs/utils"
 	nodeid "hydfs-g33/membership/node"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -36,6 +39,7 @@ type HTTPServer struct {
 	Router        *routing.Router
 	HTTP          *http.Client // reuse for fan-out; set in daemon
 	SelfClientSeq uint64       // client sequence number for all requests from this node (monotonically increasing)
+	Config        config.Config
 }
 
 func (s *HTTPServer) routes(mux *http.ServeMux) {
@@ -177,6 +181,7 @@ func readReplicaMultipart(resp *http.Response, dst io.Writer) (int64, *storage.G
 // - For self: load from local storage.
 // - For remote: GET /v1/replica/files/manifest?file_name=... (JSON).
 func (s *HTTPServer) fetchManifest(ctx context.Context, addr nodeid.NodeID, HyDFSfileName string) (*storage.Manifest, error) {
+	fmt.Println("Fetching manifest for", HyDFSfileName, "from", addr.NodeIDToString())
 	if addr == s.SelfNodeID {
 		m, err := s.FileStore.GetManifest(HyDFSfileName)
 		if err != nil {
@@ -188,8 +193,15 @@ func (s *HTTPServer) fetchManifest(ctx context.Context, addr nodeid.NodeID, HyDF
 		return m, nil
 	}
 
-	replicaEndpoint := addr.EP.EndpointToString()
+	replicaEndpoint, err := s.resolveReplicaEndpoint(addr)
+	if err != nil {
+		err = fmt.Errorf("resolve replica endpoint: %w", err)
+		return nil, err
+	}
 	u := fmt.Sprintf("%s/v1/replica/files/manifest?file_name=%s", replicaEndpoint, url.QueryEscape(HyDFSfileName))
+	u = ensureHTTPBase(u)
+	fmt.Println("Replica create URL:", u)
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -214,6 +226,54 @@ func (s *HTTPServer) incrementClientSeq() uint64 {
 	return atomic.AddUint64(&s.SelfClientSeq, 1)
 }
 
+func ensureHTTPBase(addr string) string {
+	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
+		return addr
+	}
+	if strings.HasPrefix(addr, ":") {
+		return "http://127.0.0.1" + addr
+	}
+	return "http://" + addr
+}
+
+func (s *HTTPServer) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
+
+	replicaEndpoint := rp.EP.EndpointToString()
+	fmt.Println("Resolving replica endpoint for:", replicaEndpoint)
+
+	host, _, err := net.SplitHostPort(replicaEndpoint)
+	if err != nil {
+		log.Printf("invalid replica endpoint %q: %v", replicaEndpoint, err)
+		return "", err
+	}
+	fmt.Println("Host extracted:", host)
+
+	if s.Config.Env == "dev" {
+		port := rp.EP.Port
+
+		_, bindPortStr, err := net.SplitHostPort(s.Config.BindAddr)
+		if err != nil {
+			log.Printf("invalid bind address %q: %v", s.Config.BindAddr, err)
+			return "", err
+		}
+		bindPort, _ := strconv.Atoi(bindPortStr)
+
+		diff := port - uint16(bindPort)
+
+		hydfsHTTPPort, _ := strconv.Atoi(s.Config.HydfsHTTP[1:]) // skip leading ':'
+		fmt.Println("Calculated hydfsHTTPPort:", hydfsHTTPPort)
+
+		replicaEndpoint = fmt.Sprintf("%s:%d", host, hydfsHTTPPort+int(diff))
+	} else {
+		// assuming s.Config.HydfsHTTP already includes :port or prefix
+		replicaEndpoint = fmt.Sprintf("%s%s", host, s.Config.HydfsHTTP)
+	}
+
+	fmt.Println("Resolved replica endpoint to:", replicaEndpoint)
+
+	return replicaEndpoint, nil
+}
+
 // ---------- handlers ----------
 
 // POST /v1/user/create_with_data?hydfs_file_name=...&min_replies=N
@@ -221,6 +281,8 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 	q := r.URL.Query()
 	HyDFSFileName := q.Get("hydfs_file_name")
 	minStr := q.Get("min_replies")
+
+	fmt.Println("\n\n Handle User CREATE called with HyDFSfileName:", HyDFSFileName, "minStr:", minStr)
 
 	if HyDFSFileName == "" || minStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, min_replies required", http.StatusBadRequest)
@@ -241,6 +303,8 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 		http.Error(w, "no replicas", 503)
 		return
 	}
+
+	fmt.Println("Replicas for", HyDFSFileName, ":", replicas)
 
 	// quorum
 	minReplies := 1
@@ -274,6 +338,7 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 		rp := rp
 		go func() {
 			// Local create path (replica-only behavior)
+			fmt.Println("Replica node ID:", rp.NodeID.NodeIDToString(), "Self node ID:", s.SelfNodeID.NodeIDToString())
 			if rp.NodeID == s.SelfNodeID {
 				res, err := s.localCreateWithData(HyDFSFileName, clientID, s.SelfClientSeq, timestamp, tmp)
 				if err != nil {
@@ -284,10 +349,18 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 				return
 			}
 
-			replicaEndpoint := rp.NodeID.EP.EndpointToString()
+			replicaEndpoint, err := s.resolveReplicaEndpoint(rp.NodeID)
+			if err != nil {
+				ch <- reply{Addr: rp.NodeID.NodeIDToString(), Status: 0, Err: "resolve replica endpoint: " + err.Error()}
+				return
+			}
+
 			// Remote replica call
 			u := fmt.Sprintf("%s/v1/replica/create_with_data?hydfs_file_name=%s&client_id=%s&seq=%d&ts_ns=%d",
 				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), s.SelfClientSeq, timestamp.UnixNano())
+			u = ensureHTTPBase(u)
+			fmt.Println("Replica create URL:", u)
+
 			f, err := os.Open(tmp)
 			if err != nil {
 				http.Error(w, "open tmp: "+err.Error(), 500)
@@ -347,6 +420,8 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	HyDFSFileName := q.Get("hydfs_file_name")
 	minStr := q.Get("min_replies")
+
+	fmt.Println("\n\n Handle User APPEND called with HyDFSfileName:", HyDFSFileName, "minStr:", minStr)
 
 	if HyDFSFileName == "" || minStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, min_replies required", http.StatusBadRequest)
@@ -410,10 +485,17 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			replicaEndpoint := rp.NodeID.EP.EndpointToString()
+			replicaEndpoint, err := s.resolveReplicaEndpoint(rp.NodeID)
+			if err != nil {
+				ch <- reply{Addr: rp.NodeID.NodeIDToString(), Status: 0, Err: "resolve replica endpoint: " + err.Error()}
+				return
+			}
+
 			// Remote replica call
 			u := fmt.Sprintf("%s/v1/replica/append?hydfs_file_name=%s&client_id=%s&seq=%d&ts_ns=%d",
 				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), s.SelfClientSeq, timestamp.UnixNano())
+			u = ensureHTTPBase(u)
+			fmt.Println("Replica append URL:", u)
 
 			f, err := os.Open(tmp)
 			if err != nil {
@@ -480,6 +562,9 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	HyDFSfileName := q.Get("hydfs_file_name")
 	localFileName := q.Get("local_file_name")
 	minStr := q.Get("min_replies")
+
+	fmt.Println("\n\n Handle User GET called with HyDFSfileName:", HyDFSfileName, "localFileName:", localFileName, "minStr:", minStr)
+
 	if HyDFSfileName == "" || localFileName == "" {
 		http.Error(w, "hydfs_file_name and local_file_name required", http.StatusBadRequest)
 		return
@@ -548,6 +633,8 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fmt.Printf("Manifests OK: %+v\n", len(manifestsOK))
+
 	// Choose the manifest with newest LastUpdate (tie-break by Version)
 	best := manifestsOK[0]
 	for _, mp := range manifestsOK[1:] {
@@ -556,9 +643,12 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 			best = mp
 		}
 	}
+
 	chosenNode := best.node
 	chosenVersion := best.Manifest.Version
 	chosenLU := best.Manifest.LastUpdate
+
+	fmt.Printf("Chosen manifest from %s: version %d, last update %s\n", chosenNode.NodeIDToString(), chosenVersion, chosenLU)
 
 	// ---- Phase 2: fetch file BYTES only from chosen replica and write local file ----
 	var (
@@ -580,9 +670,17 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 		bytesWritten = gr.Bytes
 		// trust chosenVersion from manifest-quorum phase
 	} else {
-		chosenNodeEndpoint := chosenNode.EP.EndpointToString()
+		chosenNodeEndpoint, err := s.resolveReplicaEndpoint(chosenNode)
+		if err != nil {
+			http.Error(w, "resolve chosen replica endpoint: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+
 		// Remote: GET multipart/mixed, copy file part into local file
-		u := fmt.Sprintf("%s/v1/replica/files/content?file_name=%s", chosenNodeEndpoint, url.QueryEscape(HyDFSfileName))
+		u := fmt.Sprintf("%s/v1/replica/files/content?hydfs_file_name=%s", chosenNodeEndpoint, url.QueryEscape(HyDFSfileName))
+		u = ensureHTTPBase(u)
+		fmt.Println("Fetching from chosen replica URL:", u)
+
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u, nil)
 		if err != nil {
 			http.Error(w, "build request: "+err.Error(), http.StatusInternalServerError)
@@ -673,6 +771,10 @@ func (s *HTTPServer) handleReplicaCreateWithData(w http.ResponseWriter, r *http.
 	seqStr := q.Get("seq")
 	tsStr := q.Get("ts_ns")
 
+	fmt.Println("\n\n Handle Replica CREATE called with HyDFSfileName:", HyDFSFileName)
+
+	fmt.Println("handleReplicaCreateWithData called with HyDFSFileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
+
 	if HyDFSFileName == "" || clientID == "" || seqStr == "" || tsStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, client_id, seq, ts_ns required", http.StatusBadRequest)
 		return
@@ -709,6 +811,8 @@ func (s *HTTPServer) handleReplicaAppend(w http.ResponseWriter, r *http.Request)
 	seqStr := q.Get("seq")
 	tsStr := q.Get("ts_ns")
 
+	fmt.Println("\n\n Handle Replica APPEND called with HyDFSfileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
+
 	if HyDFSFileName == "" || clientID == "" || seqStr == "" || tsStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, client_id, seq, ts_ns required", http.StatusBadRequest)
 		return
@@ -736,6 +840,9 @@ func (s *HTTPServer) handleReplicaAppend(w http.ResponseWriter, r *http.Request)
 // GET /v1/replica/files/manifest?file_name=...
 func (s *HTTPServer) handleReplicaManifest(w http.ResponseWriter, r *http.Request) {
 	fileName := r.URL.Query().Get("file_name")
+
+	fmt.Println("\n\n Handle Replica GET MANIFEST called with HyDFSfileName:", fileName)
+
 	if fileName == "" {
 		http.Error(w, "file_name required", http.StatusBadRequest)
 		return
@@ -767,6 +874,9 @@ func (s *HTTPServer) handleReplicaManifest(w http.ResponseWriter, r *http.Reques
 // Part 2: application/json         (GetResult with FileID, Version, Bytes, ...)
 func (s *HTTPServer) handleReplicaGet(w http.ResponseWriter, r *http.Request) {
 	fileName := r.URL.Query().Get("hydfs_file_name")
+
+	fmt.Println("\n\n Handle Replica GET FILE called with HyDFSfileName:", fileName)
+
 	if fileName == "" {
 		http.Error(w, "hydfs_file_name required", http.StatusBadRequest)
 		return

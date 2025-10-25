@@ -42,12 +42,33 @@ func fileReader(path string) (io.ReadCloser, error) {
 	return f, nil
 }
 
-func ensureParentDir(path string) error {
-	dir := filepath.Dir(path)
-	if dir == "." || dir == "" {
-		return nil
+func (c *client) minRepliesFor(level string) (int, error) {
+	rf := c.cfg.ReplicationFactor
+	if rf <= 0 {
+		return 0, fmt.Errorf("invalid replication factor: %d", rf)
 	}
-	return os.MkdirAll(dir, 0755)
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "one":
+		return 1, nil
+	case "quorum":
+		// strict quorum
+		return rf/2 + 1, nil
+	case "all":
+		return rf, nil
+	default:
+		return 0, fmt.Errorf("invalid consistency level %q (expected one|quorum|all)", level)
+	}
+}
+
+// ensureHTTPBase prepends http:// if needed.
+func ensureHTTPBase(addr string) string {
+	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
+		return addr
+	}
+	if strings.HasPrefix(addr, ":") {
+		return "http://127.0.0.1" + addr
+	}
+	return "http://" + addr
 }
 
 // ---------- commands ----------
@@ -402,34 +423,4 @@ Commands:
 			fmt.Println("unknown command. type 'help' for usage.")
 		}
 	}
-}
-
-// ---------- helpers ------------------
-func (c *client) minRepliesFor(level string) (int, error) {
-	rf := c.cfg.ReplicationFactor
-	if rf <= 0 {
-		return 0, fmt.Errorf("invalid replication factor: %d", rf)
-	}
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "one":
-		return 1, nil
-	case "quorum":
-		// strict quorum
-		return rf/2 + 1, nil
-	case "all":
-		return rf, nil
-	default:
-		return 0, fmt.Errorf("invalid consistency level %q (expected one|quorum|all)", level)
-	}
-}
-
-// ensureHTTPBase prepends http:// if needed.
-func ensureHTTPBase(addr string) string {
-	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
-		return addr
-	}
-	if strings.HasPrefix(addr, ":") {
-		return "http://127.0.0.1" + addr
-	}
-	return "http://" + addr
 }

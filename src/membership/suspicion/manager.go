@@ -3,7 +3,6 @@ package suspicion
 import (
 	"hydfs-g33/membership/protocol/common"
 	"hydfs-g33/membership/store"
-	"log"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -60,8 +59,8 @@ func (m *Manager) Run() {
 			}
 
 		case <-rateTick.C: // report and reset
-			n := atomic.SwapInt64(&m.failMarksThisMinute, 0)
-			log.Printf("[suspicion] fail_marks=%d /min", n)
+			// n := atomic.SwapInt64(&m.failMarksThisMinute, 0)
+			// log.Printf("[suspicion] fail_marks=%d /min", n)
 		}
 	}
 }

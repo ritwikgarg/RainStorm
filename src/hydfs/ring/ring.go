@@ -1,6 +1,7 @@
 package ring
 
 import (
+	"fmt"
 	nodeid "hydfs-g33/membership/node"
 	"sort"
 )
@@ -35,15 +36,24 @@ func (r *Ring) Len() int {
 }
 
 // Successors returns the first k successors after token (wraps around).
-func (r *Ring) Successors(token uint64, k int) []Node {
+func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 	n := len(r.nodes)
-	if n == 0 || k <= 0 {
+	fmt.Println("Ring Successors called with token:", token, "ReplicationFactor:", ReplicationFactor, "n:", n)
+	if n == 0 || ReplicationFactor <= 0 {
 		return nil
 	}
 	i := sort.Search(n, func(i int) bool { return r.nodes[i].Token >= token })
-	out := make([]Node, 0, k)
-	for j := 0; j < k; j++ {
+	fmt.Println("Primary replica found at:", i)
+
+	// Check if number of nodes is less than ReplicationFactor
+	if n < ReplicationFactor {
+		ReplicationFactor = n
+	}
+
+	out := make([]Node, 0, ReplicationFactor)
+	for j := 0; j < ReplicationFactor; j++ {
 		out = append(out, r.nodes[(i+j)%n])
 	}
+	fmt.Println("Successors returned:", out)
 	return out
 }

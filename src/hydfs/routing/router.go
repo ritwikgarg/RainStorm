@@ -2,6 +2,7 @@
 package routing
 
 import (
+	"fmt"
 	"hydfs-g33/hydfs/ring"
 	ids "hydfs-g33/hydfs/utils"
 )
@@ -17,6 +18,7 @@ func (r *Router) ReplicaSet(fileName string) []ring.Node {
 		return nil
 	}
 	token := ids.FileToken64(fileName)
+	fmt.Println("Calculating replicas for file:", fileName, "with token:", token)
 	nodes := ring.Successors(token, r.manager.RF())
 	return nodes
 }
