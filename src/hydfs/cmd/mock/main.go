@@ -173,7 +173,7 @@ func createCmd(fs *storage.FileStore, args []string) {
 		Ops:      []storage.AppendOp{},
 		Created:  time.Now(),
 	}
-	must(m.SaveAtomic(mPath))
+	must(m.NewManifest(mPath))
 	fmt.Printf("created file: name=%q id=%s\n", *fileName, fileID)
 }
 

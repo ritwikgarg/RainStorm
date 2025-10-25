@@ -29,6 +29,11 @@ func NewRing(newNodes []Node) *Ring {
 	return &Ring{nodes: nodes}
 }
 
+// Calculate length of the ring.
+func (r *Ring) Len() int {
+	return len(r.nodes)
+}
+
 // Successors returns the first k successors after token (wraps around).
 func (r *Ring) Successors(token uint64, k int) []Node {
 	n := len(r.nodes)

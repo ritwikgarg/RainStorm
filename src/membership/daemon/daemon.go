@@ -3,7 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"hydfs-g33/membership/config"
+	"hydfs-g33/config"
 	nodeid "hydfs-g33/membership/node"
 	"hydfs-g33/membership/protocol/common"
 	"hydfs-g33/membership/protocol/gossip"
@@ -13,11 +13,9 @@ import (
 	"hydfs-g33/membership/transport"
 	colors "hydfs-g33/membership/utils"
 	"hydfs-g33/membership/wire"
-	"hydfs-g33/types"
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -25,7 +23,7 @@ import (
 	"time"
 )
 
-type Daemon struct {
+type Daemon struct { //TODO: rename to MembershipDaemon
 	st  *store.Store
 	net *transport.UDP
 
@@ -39,37 +37,7 @@ type Daemon struct {
 	cfgMu sync.RWMutex // central lock for live config
 }
 
-// resolve hostname:port (or ip:port) to netip.AddrPort
-func resolveAddrPortUDP(s string) (netip.AddrPort, error) {
-	ua, err := net.ResolveUDPAddr("udp", s)
-	if err != nil {
-		return netip.AddrPort{}, err
-	}
-	if ua == nil || ua.IP == nil {
-		return netip.AddrPort{}, fmt.Errorf("could not resolve %q to an IP", s)
-	}
-	ip, ok := netip.AddrFromSlice(ua.IP)
-	if !ok {
-		return netip.AddrPort{}, fmt.Errorf("bad IP bytes for %q", s)
-	}
-	return netip.AddrPortFrom(ip, uint16(ua.Port)), nil
-}
-
-func Run(cfg config.Config) (*Daemon, error) {
-	//ap, err := netip.ParseAddrPort(strings.TrimSpace(cfg.SelfAddr))
-	//if err != nil {
-	//	return nil, fmt.Errorf("invalid self addr: %w", err)
-	//}
-
-	ap, err := resolveAddrPortUDP(strings.TrimSpace(cfg.SelfAddr))
-	if err != nil {
-		return nil, fmt.Errorf("invalid self addr: %w", err)
-	}
-
-	endpoint := &nodeid.Endpoint{IP: ap.Addr(), Port: ap.Port()}
-	selfNodeID := nodeid.New(*endpoint)
-
-	st := store.New(selfNodeID, cfg)
+func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Daemon, error) {
 
 	udp, err := transport.Listen(cfg.BindAddr)
 	if err != nil {
@@ -109,8 +77,8 @@ func Run(cfg config.Config) (*Daemon, error) {
 	// Start protocol according to current config
 	d.startProtocol(cfg)
 
-	// Admin HTTP (CLI path). No “announce now”—loops piggyback on their next tick.
-	go d.adminHTTP(cfg.AdminHTTP)
+	// Membership HTTP (CLI path). No “announce now”—loops piggyback on their next tick.
+	go d.membershipHTTP(cfg.MembershipHTTP)
 
 	return d, nil
 }
@@ -218,7 +186,7 @@ func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
 	d.applyRuntime(prev, next)
 }
 
-func (d *Daemon) adminHTTP(addr string) {
+func (d *Daemon) membershipHTTP(addr string) {
 
 	type apiMember struct {
 		ID          string `json:"id"`
@@ -227,7 +195,7 @@ func (d *Daemon) adminHTTP(addr string) {
 		LastUpdate  string `json:"last_update"`
 	}
 
-	toAPI := func(list []types.MemberEntry) []apiMember {
+	toAPI := func(list []store.MemberEntry) []apiMember {
 		out := make([]apiMember, 0, len(list))
 		for _, e := range list {
 			out = append(out, apiMember{
@@ -281,7 +249,7 @@ func (d *Daemon) adminHTTP(addr string) {
 		for _, member := range membershipList {
 			if member.ID == d.st.SelfID() {
 				selfIncarnationNumber := member.Incarnation
-				d.st.ApplyLocked(d.st.SelfID(), selfIncarnationNumber+1, types.StateLeft)
+				d.st.ApplyLocked(d.st.SelfID(), selfIncarnationNumber+1, store.StateLeft)
 			}
 		}
 		_ = json.NewEncoder(w).Encode(membershipList)
@@ -306,9 +274,9 @@ func (d *Daemon) adminHTTP(addr string) {
 	// GET /display_suspects -> only suspected nodes
 	http.HandleFunc("/display_suspects", func(w http.ResponseWriter, r *http.Request) {
 		list, _ := d.st.Snapshot()
-		suspects := make([]types.MemberEntry, 0, len(list))
+		suspects := make([]store.MemberEntry, 0, len(list))
 		for _, e := range list {
-			if e.State == types.StateSuspect {
+			if e.State == store.StateSuspect {
 				suspects = append(suspects, e)
 			}
 		}

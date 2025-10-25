@@ -18,11 +18,12 @@ type AppendOp struct {
 }
 
 type Manifest struct {
-	FileID   string     `json:"file_id"`   // HyDFS file ID
-	FileName string     `json:"file_name"` // HyDFS file name
-	Version  uint64     `json:"version"`   // incremented on each change
-	Ops      []AppendOp `json:"ops"`       // ordered list of append operations
-	Created  time.Time  `json:"created"`   // manifest file creation time
+	FileID     string     `json:"file_id"`     // HyDFS file ID
+	FileName   string     `json:"file_name"`   // HyDFS file name
+	Version    uint64     `json:"version"`     // incremented on each change
+	Ops        []AppendOp `json:"ops"`         // ordered list of append operations
+	Created    time.Time  `json:"created"`     // manifest file creation time
+	LastUpdate time.Time  `json:"last_update"` // last manifest update time
 }
 
 func LoadManifest(manifestFilePath string) (*Manifest, error) {
@@ -41,7 +42,7 @@ func LoadManifest(manifestFilePath string) (*Manifest, error) {
 	return &m, nil
 }
 
-func (m *Manifest) SaveAtomic(manifestFilePath string) error {
+func (m *Manifest) NewManifest(manifestFilePath string) error {
 	tmp := manifestFilePath + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {

@@ -14,24 +14,24 @@ type Manager struct {
 	cancel func()
 }
 
-func NewManager(ctx context.Context, mem *store.Store, rf int) *Manager {
+func NewManager(ctx context.Context, st *store.Store, rf int) *Manager {
 	m := &Manager{rf: rf}
-	events, cancel := mem.Subscribe(ctx, 32) // buffered; non-blocking
+	events, cancel := st.Subscribe(ctx, 32) // buffered; non-blocking
 	m.cancel = cancel
 
 	// initial build
-	m.UpdateRingFromMembership(mem)
+	m.UpdateRingFromMembership(st)
 
 	go func() {
 		for range events {
-			m.UpdateRingFromMembership(mem)
+			m.UpdateRingFromMembership(st)
 		}
 	}()
 	return m
 }
 
-func (m *Manager) UpdateRingFromMembership(mem *store.Store) {
-	list, _ := mem.Snapshot()
+func (m *Manager) UpdateRingFromMembership(st *store.Store) {
+	list, _ := st.Snapshot()
 	nodes := make([]Node, 0, len(list))
 	for _, e := range list {
 

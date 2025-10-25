@@ -3,22 +3,56 @@ package store
 
 import (
 	"fmt"
-	"hydfs-g33/membership/config"
+	"hydfs-g33/config"
 	nodeid "hydfs-g33/membership/node"
 	colors "hydfs-g33/membership/utils"
-	"hydfs-g33/types"
 	"log"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
+// State models liveness state for a given NodeID *within a boot*.
+type State uint8
+
+const (
+	StateUnknown State = iota
+	StateAlive   State = 1
+	StateSuspect State = 2
+	StateFailed  State = 3
+	StateLeft    State = 4
+)
+
+func (s State) StateToString() string {
+	switch s {
+	case StateAlive:
+		return "Alive"
+	case StateSuspect:
+		return "Suspect"
+	case StateFailed:
+		return "Failed"
+	case StateLeft:
+		return "Left"
+	default:
+		return "Unknown"
+	}
+}
+
+// MemberEntry represents one row in the full membership list.
+// Incarnation is the SWIM-style epoch within this boot (NOT in NodeID).
+type MemberEntry struct {
+	ID          nodeid.NodeID
+	Incarnation uint64
+	State       State
+	LastUpdate  time.Time // Pseudo-heartbeat
+}
+
 // Store owns the full membership list and conflict resolution.
 type Store struct {
 	mu      sync.RWMutex
-	entries map[string]*types.MemberEntry // key = ID.EP.EndpointToString() -> Only storing Endpoint as key without Timestamp
-	version uint64                        // monotonically increases on any effective change
-	selfID  nodeid.NodeID                 // Node ID of the local node
+	entries map[string]*MemberEntry // key = ID.EP.EndpointToString() -> Only storing Endpoint as key without Timestamp
+	version uint64                  // monotonically increases on any effective change
+	selfID  nodeid.NodeID           // Node ID of the local node
 	config  config.Config
 
 	wmu       sync.Mutex
@@ -30,15 +64,15 @@ type Store struct {
 // New creates an empty Store with the given self node id.
 // Seed the table with self as Alive(inc=0) if you like.
 func New(self nodeid.NodeID, cfg config.Config) *Store {
-	selfEntry := &types.MemberEntry{
+	selfEntry := &MemberEntry{
 		ID:          self,
 		Incarnation: 100,
-		State:       types.StateAlive,
+		State:       StateAlive,
 		LastUpdate:  time.Now(),
 	}
 
 	store := &Store{
-		entries:  make(map[string]*types.MemberEntry),
+		entries:  make(map[string]*MemberEntry),
 		version:  1,
 		selfID:   self,
 		config:   cfg,
@@ -57,13 +91,13 @@ func New(self nodeid.NodeID, cfg config.Config) *Store {
 
 // Snapshot returns a deep copy of the full membership list and the current version.
 // Use this to send the entire list over the wire.
-func (s *Store) Snapshot() (list []types.MemberEntry, selfID nodeid.NodeID) {
+func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entryMap := s.entries
-	list = make([]types.MemberEntry, 0, len(entryMap))
+	list = make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
-		if entry.ID == s.selfID && entry.State != types.StateLeft {
+		if entry.ID == s.selfID && entry.State != StateLeft {
 			// Set last uptime for self entry to time.Now() before sending out membership list
 			entry.LastUpdate = time.Now()
 		}
@@ -72,11 +106,11 @@ func (s *Store) Snapshot() (list []types.MemberEntry, selfID nodeid.NodeID) {
 	return list, s.selfID
 }
 
-func (s *Store) SnapshotWithoutLock() (list []types.MemberEntry, selfID nodeid.NodeID) {
+func (s *Store) SnapshotWithoutLock() (list []MemberEntry, selfID nodeid.NodeID) {
 	entryMap := s.entries
-	list = make([]types.MemberEntry, 0, len(entryMap))
+	list = make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
-		if entry.ID == s.selfID && entry.State != types.StateLeft {
+		if entry.ID == s.selfID && entry.State != StateLeft {
 			// Set last uptime for self entry to time.Now() before sending out membership list
 			entry.LastUpdate = time.Now()
 		}
@@ -109,7 +143,7 @@ func (s *Store) Version() uint64 {
 }
 
 // Get returns a copy of the entry for id if present.
-func (s *Store) Get(id nodeid.NodeID) (types.MemberEntry, bool) {
+func (s *Store) Get(id nodeid.NodeID) (MemberEntry, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	lookupKey := id.EP.EndpointToString()
@@ -119,7 +153,7 @@ func (s *Store) Get(id nodeid.NodeID) (types.MemberEntry, bool) {
 	} else {
 		log.Print(("Get: not found\n"))
 	}
-	return types.MemberEntry{}, false
+	return MemberEntry{}, false
 }
 
 // -------------------- Idempotent Apply APIs --------------------
@@ -133,11 +167,11 @@ func (s *Store) Get(id nodeid.NodeID) (types.MemberEntry, bool) {
 //
 // All Apply* must be idempotent. If a call makes an effective change, bump s.version.
 
-func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, state types.State, updateVersion bool) {
+func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, state State, updateVersion bool) {
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	now := time.Now()
 	if entry, ok := s.entries[lookupKey]; ok {
-		if state == types.StateAlive || state == types.StateLeft {
+		if state == StateAlive || state == StateLeft {
 			// Change last update time if state is alive since last update time is now a pesudo-heartbeat
 			entry.LastUpdate = now
 		}
@@ -146,11 +180,11 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 		if updateVersion {
 			s.version++
 			switch state {
-			case types.StateSuspect:
+			case StateSuspect:
 				log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
-			case types.StateFailed:
+			case StateFailed:
 				log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
-			case types.StateLeft:
+			case StateLeft:
 				// Update ring when a member voluntarily leaves
 				// list, _ := s.SnapshotWithoutLock()
 				// ring.UpdateRingFromMembership(list)
@@ -166,7 +200,7 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 	}
 }
 
-func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, state types.State) {
+func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, state State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.apply(incomingNodeID, incomingIncNumber, state, true)
@@ -193,7 +227,7 @@ func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 
 // NormalizeBoot resolves cases where two NodeIDs for the same endpoint exist.
 // Keep the newer boot and drop the older.
-func (s *Store) normalizeBoot(newMemberEntry types.MemberEntry) {
+func (s *Store) normalizeBoot(newMemberEntry MemberEntry) {
 	//Since lookupkey for both entries will be same, we don't need to delete previous entry, instead just replace it with new entry
 	lookupKey := newMemberEntry.ID.EP.EndpointToString()
 	newMemberEntry.LastUpdate = time.Now()
@@ -210,7 +244,7 @@ func (s *Store) selfBumpIncarnation() {
 	lookupKey := s.selfID.EP.EndpointToString()
 	if entry, ok := s.entries[lookupKey]; ok {
 		entry.Incarnation++
-		entry.LastUpdate, entry.State = time.Now(), types.StateAlive // Refuting suspicion, mark self as Alive
+		entry.LastUpdate, entry.State = time.Now(), StateAlive // Refuting suspicion, mark self as Alive
 		s.version++
 		log.Print((colors.Pink + "SelfBumpIncarnation: new incarnation: "), entry, "\n"+colors.Reset)
 	} else {
@@ -219,7 +253,7 @@ func (s *Store) selfBumpIncarnation() {
 }
 
 // SetSelfState allows voluntary leave, etc., for the local node.
-func (s *Store) SetSelfState(st types.State) {
+func (s *Store) SetSelfState(st State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lookupKey := s.selfID.EP.EndpointToString()
@@ -234,7 +268,7 @@ func (s *Store) SetSelfState(st types.State) {
 
 // ------------------- Incoming entry handler -------------------
 
-func (s *Store) updateMemberEntry(incomingMemberEntry types.MemberEntry) {
+func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 	// First compare incarnation numbers (higher incarnation wins)
 	// If incarnation numbers are equal, use state precedence: Failed > Suspect > Alive
 	tSuspect := s.config.TSuspect
@@ -260,7 +294,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry types.MemberEntry) {
 				s.PrintStateChange(*existingEntry, incomingMemberEntry)
 				return
 			} else if incomingMemberEntry.Incarnation == existingEntry.Incarnation {
-				if incomingMemberEntry.ID == s.selfID && (incomingMemberEntry.State == types.StateSuspect || incomingMemberEntry.State == types.StateFailed) {
+				if incomingMemberEntry.ID == s.selfID && (incomingMemberEntry.State == StateSuspect || incomingMemberEntry.State == StateFailed) {
 					// If the incoming entry is for self, bump incarnation to refute suspicion/failed allegation
 					s.selfBumpIncarnation()
 					return
@@ -310,7 +344,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry types.MemberEntry) {
 }
 
 // MergeFullList merges an incoming full membership list into the local store
-func (s *Store) MergeFullList(incomingList []types.MemberEntry, from string) {
+func (s *Store) MergeFullList(incomingList []MemberEntry, from string) {
 	s.PrintMemberEntry(incomingList, fmt.Sprintf("Mem. Entry received before merge called from %s\n", from))
 	s.mu.Lock()
 	for _, incomingEntry := range incomingList {
@@ -342,7 +376,7 @@ func (s *Store) PrintTable(tag string) {
 
 }
 
-func (s *Store) PrintMemberEntry(list []types.MemberEntry, tag string) {
+func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
 	//log.Printf(colors.Purple + "-----------------------------------------------------------------------")
 	//log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
 	//for _, m := range list {
@@ -358,7 +392,7 @@ func (s *Store) PrintMemberEntry(list []types.MemberEntry, tag string) {
 
 func (s *Store) PrintSnapshot() {
 	entryMap := s.entries
-	membershipList := make([]types.MemberEntry, 0, len(entryMap))
+	membershipList := make([]MemberEntry, 0, len(entryMap))
 	for _, entry := range entryMap { // entry is a pointer
 		membershipList = append(membershipList, *entry) // dereferencing pointer to copy value
 	}
@@ -376,14 +410,14 @@ func (s *Store) PrintSnapshot() {
 
 }
 
-func (s *Store) PrintStateChange(prev, next types.MemberEntry) {
+func (s *Store) PrintStateChange(prev, next MemberEntry) {
 	if prev.State != next.State {
 		switch next.State {
-		case types.StateSuspect:
+		case StateSuspect:
 			log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
-		case types.StateFailed:
+		case StateFailed:
 			log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
-		case types.StateLeft:
+		case StateLeft:
 			log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
 		default:
 			log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)

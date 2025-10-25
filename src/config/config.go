@@ -21,6 +21,16 @@ const (
 
 // Full, node-local config (bootstrap + cluster knobs).
 type Config struct {
+
+	// ------------- HyDFS configuration -----------------
+
+	HydfsHTTP         string `json:"hydfs_http"`     // ":10010" or "ip:port"
+	HydfsFileDir      string `json:"hydfs_file_dir"` // directory for storing files on hydfs nodes
+	LocalFileDir      string `json:"local_file_dir"` // directory for storing local files on nodes
+	ReplicationFactor int    `json:"replication"`    // replication factor for stored files
+
+	// ------------- Membership configuration -------------
+
 	// Cluster-wide (propagated)
 	Version      int           `json:"version"`
 	Mode         Mode          `json:"mode"`
@@ -39,7 +49,10 @@ type Config struct {
 	IntroducerBindAddr string `json:"introducer_bind_addr,omitempty"` // introducer bind addr (optional, for NAT)
 	Introducer         string `json:"introducer"`                     // UDP introducer (optional)
 	IsIntroducer       bool   `json:"is_introducer"`                  // true if this node is the first
-	AdminHTTP          string `json:"admin_http"`                     // ":8080" or "ip:port"
+	MembershipHTTP     string `json:"membership_http"`                // ":8080" or "ip:port"
+
+	// --------------- Environment config ----------------
+	Env string `json:"env,omitempty"` // environment ("dev", "prod")
 }
 
 // Network-facing DTO. Only the cluster knobs go over the wire.
@@ -58,8 +71,15 @@ type ConfigDTO struct {
 }
 
 func Defaults() Config {
-	hostname, _ := os.Hostname()
+
 	return Config{
+		// ------------- HyDFS configuration -----------------
+		HydfsHTTP:         ":10010",
+		HydfsFileDir:      "../hydfs_file_store",
+		LocalFileDir:      "../local_file_store",
+		ReplicationFactor: 3,
+
+		// ------------- Membership configuration -------------
 		// propagated
 		Version: 1,
 		Mode:    ModePingAck,
@@ -77,13 +97,15 @@ func Defaults() Config {
 		// local bootstrap
 
 		//get self address from the server hostname
-		SelfAddr: hostname + ":5000", // TODO: derive this from OS hostname
-		//SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
+		SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
 		BindAddr:           "0.0.0.0:5000",
 		IntroducerBindAddr: "0.0.0.0:6000",
 		Introducer:         "",
 		IsIntroducer:       false,
-		AdminHTTP:          ":8080",
+		MembershipHTTP:     ":8080",
+
+		// --------------- Environment config ----------------
+		Env: "dev",
 	}
 }
 
@@ -92,7 +114,7 @@ func Defaults() Config {
 // ValidateLocalBootstrap: only local/identity bits.
 func ValidateLocalBootstrap(c *Config) error {
 	log.Printf("Validating local bootstrap: self=%q bind=%q introducer=%q is-introducer=%v admin=%q\n",
-		c.SelfAddr, c.BindAddr, c.Introducer, c.IsIntroducer, c.AdminHTTP)
+		c.SelfAddr, c.BindAddr, c.Introducer, c.IsIntroducer, c.MembershipHTTP)
 	// basic addr checks
 
 	if err := validateUDPAddr(c.SelfAddr); err != nil {
@@ -110,8 +132,8 @@ func ValidateLocalBootstrap(c *Config) error {
 			return fmt.Errorf("introducer: %w", err)
 		}
 	}
-	if err := validateAdminAddr(c.AdminHTTP); err != nil {
-		return fmt.Errorf("admin http: %w", err)
+	if err := validateAdminAddr(c.MembershipHTTP); err != nil {
+		return fmt.Errorf("membership http: %w", err)
 	}
 	return nil
 }
@@ -157,12 +179,18 @@ func ValidateClusterParams(c *Config) error {
 func LoadFromFlags() (Config, error) {
 	def := Defaults()
 
+	// hydfs flags
+	flag.StringVar(&def.HydfsHTTP, "hydfs-http", def.HydfsHTTP, "HyDFS HTTP addr (:port or ip:port)")
+	flag.StringVar(&def.HydfsFileDir, "hydfs-file-dir", def.HydfsFileDir, "directory for storing files on hydfs nodes")
+	flag.StringVar(&def.LocalFileDir, "local-file-dir", def.LocalFileDir, "directory for storing local files on nodes")
+	flag.IntVar(&def.ReplicationFactor, "replication-factor", def.ReplicationFactor, "replication factor for stored files")
+
 	// bootstrap flags
 	flag.StringVar(&def.BindAddr, "bind", def.BindAddr, "bind UDP addr (ip:port)")
 	flag.StringVar(&def.SelfAddr, "self", def.SelfAddr, "self advertised UDP addr (ip:port)")
 	flag.StringVar(&def.Introducer, "introducer", def.Introducer, "introducer UDP addr (optional)")
 	flag.BoolVar(&def.IsIntroducer, "is-introducer", def.IsIntroducer, "this node is the introducer")
-	flag.StringVar(&def.AdminHTTP, "admin", def.AdminHTTP, "admin http addr (:port or ip:port)")
+	flag.StringVar(&def.MembershipHTTP, "membership", def.MembershipHTTP, "membership http addr (:port or ip:port)")
 
 	// cluster knobs (introducer or CLI changes)
 	mode := flag.String("mode", string(def.Mode), "protocol mode: pingack|gossip")
@@ -175,7 +203,16 @@ func LoadFromFlags() (Config, error) {
 	flag.DurationVar(&def.TCleanup, "t-cleanup", def.TCleanup, "delete after failed/left")
 	flag.Float64Var(&def.DropRateRecv, "drop-recv", def.DropRateRecv, "receiver drop rate [0..1]")
 
+	flag.StringVar(&def.Env, "env", def.Env, "environment (dev|prod)")
+
 	flag.Parse()
+
+	if def.Env == "dev" {
+		def.SelfAddr = "localhost" + def.BindAddr
+	} else {
+		hostname, _ := os.Hostname()
+		def.SelfAddr = hostname + def.BindAddr
+	}
 
 	// apply selected mode
 	switch Mode(*mode) {

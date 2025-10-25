@@ -4,7 +4,7 @@ package common
 import (
 	"fmt"
 	nodeid "hydfs-g33/membership/node"
-	"hydfs-g33/types"
+	"hydfs-g33/membership/store"
 )
 
 //// NextPeer returns a random peer address string (e.g., "10.0.0.2:5000").
@@ -38,7 +38,7 @@ import (
 //	return udp
 //}
 
-func ResolvePeersFromMemberList(list []types.MemberEntry, selfID nodeid.NodeID) []string {
+func ResolvePeersFromMemberList(list []store.MemberEntry, selfID nodeid.NodeID) []string {
 	peers := make([]string, 0, len(list))
 
 	for _, me := range list {

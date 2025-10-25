@@ -87,6 +87,7 @@ func MustParse(s string) NodeID {
 	return n
 }
 
+// TODO: remove all unused methods below
 // MarshalBinary encodes NodeID in a compact, network byte order (big-endian) binary format:
 //
 //	4 bytes  IPv4

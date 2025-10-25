@@ -34,3 +34,9 @@ func (lg *Logger) Done(op, file string, version uint64, size int64) {
 	lg.l.Printf("DONE %s node=%s file=%s version=%d size=%d time=%s",
 		op, lg.nodeID.NodeIDToString(), file, version, size, t)
 }
+
+func (lg *Logger) Infof(format string, v ...interface{}) {
+	t := time.Now().Format(time.RFC3339Nano)
+	lg.l.Printf("INFO node=%s time=%s "+format,
+		append([]interface{}{lg.nodeID.NodeIDToString(), t}, v...)...)
+}

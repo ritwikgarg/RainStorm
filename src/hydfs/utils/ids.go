@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	nodeid "hydfs-g33/membership/node"
+	"time"
 )
 
 // -----------------------------------------------------------------------------
@@ -44,4 +45,36 @@ func NodeToken64(nodeID nodeid.NodeID) uint64 {
 	sum := sha256.Sum256([]byte(nodeID.NodeIDToString())) // "ip:port@timestamp"
 	return uint64(sum[0])<<56 | uint64(sum[1])<<48 | uint64(sum[2])<<40 | uint64(sum[3])<<32 |
 		uint64(sum[4])<<24 | uint64(sum[5])<<16 | uint64(sum[6])<<8 | uint64(sum[7])
+}
+
+func AppendOpID(fileID, clientID string, clientSeq uint64, ts time.Time, chunkIDs []string) string {
+	h := sha256.New()
+
+	// add fileID and clientID with separators to avoid ambiguity
+	h.Write([]byte(fileID))
+	h.Write([]byte{0})
+	h.Write([]byte(clientID))
+	h.Write([]byte{0})
+
+	// encode sequence (8 bytes, big-endian)
+	var b [8]byte
+	for i := 0; i < 8; i++ {
+		b[7-i] = byte(clientSeq >> (8 * i))
+	}
+	h.Write(b[:])
+
+	// encode timestamp (nanoseconds)
+	ns := ts.UnixNano()
+	for i := 0; i < 8; i++ {
+		b[7-i] = byte(uint64(ns) >> (8 * i))
+	}
+	h.Write(b[:])
+
+	// hash all chunk IDs in order, separated by 0x00
+	for _, cid := range chunkIDs {
+		h.Write([]byte(cid))
+		h.Write([]byte{0})
+	}
+
+	return hex.EncodeToString(h.Sum(nil))
 }
