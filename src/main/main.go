@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -80,15 +79,15 @@ func main() {
 	defer d.Close()
 
 	// ----------------- Start hydfsctl in a new tmux window -----------------
-	idStr := selfNodeID.NodeIDToString() // or fmt.Sprintf("%x", selfNodeID)
+	// idStr := selfNodeID.NodeIDToString() // or fmt.Sprintf("%x", selfNodeID)
 
-	cmd := exec.Command("tmux", "new-window",
-		"hydfsctl", "--addr", cfg.SelfAddr, "--nodeid", idStr, //TODO: replace hydfsctl with appropriate command
-	)
-	// or: "tmux", "split-window", "-v", "hydfsctl --addr ... --nodeid ..."
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	_ = cmd.Start()
+	// cmd := exec.Command("tmux", "new-window",
+	// 	"hydfsctl", "--addr", cfg.SelfAddr, "--nodeid", idStr, //TODO: replace hydfsctl with appropriate command
+	// )
+	// // or: "tmux", "split-window", "-v", "hydfsctl --addr ... --nodeid ..."
+	// cmd.Stdout = os.Stdout
+	// cmd.Stderr = os.Stderr
+	// _ = cmd.Start()
 	// -----------------------------------------------------------------------
 
 	// Graceful shutdown on SIGINT/SIGTERM

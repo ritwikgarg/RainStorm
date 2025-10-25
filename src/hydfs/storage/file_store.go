@@ -81,7 +81,7 @@ func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clien
 	fs.Log.Receive("create", fileID, "", 0)
 	manifestPath := fs.Paths.ManifestPath(fileID)    // path to manifest.json for this fileID
 	if _, err := os.Stat(manifestPath); err == nil { // check if manifest already exists
-		fs.Log.Done("manifest filealready exists", fileID, 0, 0)
+		fs.Log.Done("manifest file already exists", fileID, 0, 0)
 		return nil, os.ErrExist
 	}
 

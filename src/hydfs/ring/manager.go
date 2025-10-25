@@ -2,6 +2,7 @@ package ring
 
 import (
 	"context"
+	"fmt"
 	ids "hydfs-g33/hydfs/utils"
 	store "hydfs-g33/membership/store"
 	"sync"
@@ -42,6 +43,12 @@ func (m *Manager) UpdateRingFromMembership(st *store.Store) {
 	m.mu.Lock()
 	m.cur = r
 	m.mu.Unlock()
+	fmt.Printf("[ring] updated: %d nodes\n", r.Len())
+	fmt.Printf("[ring] nodes: ")
+	for _, n := range r.nodes {
+		fmt.Printf(" %s", n.NodeID.NodeIDToString())
+	}
+	fmt.Println()
 }
 
 func (m *Manager) Ring() *Ring {

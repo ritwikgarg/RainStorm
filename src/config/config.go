@@ -28,6 +28,7 @@ type Config struct {
 	HydfsFileDir      string `json:"hydfs_file_dir"` // directory for storing files on hydfs nodes
 	LocalFileDir      string `json:"local_file_dir"` // directory for storing local files on nodes
 	ReplicationFactor int    `json:"replication"`    // replication factor for stored files
+	IsCtlClient       bool   `json:"is_ctl_client"`  // true if this node is a hydfsctl client
 
 	// ------------- Membership configuration -------------
 
@@ -75,9 +76,10 @@ func Defaults() Config {
 	return Config{
 		// ------------- HyDFS configuration -----------------
 		HydfsHTTP:         ":10010",
-		HydfsFileDir:      "../hydfs_file_store",
-		LocalFileDir:      "../local_file_store",
+		HydfsFileDir:      "/hydfs_file_store",
+		LocalFileDir:      "/local_file_store",
 		ReplicationFactor: 3,
+		IsCtlClient:       false,
 
 		// ------------- Membership configuration -------------
 		// propagated
@@ -98,8 +100,8 @@ func Defaults() Config {
 
 		//get self address from the server hostname
 		SelfAddr:           "127.0.0.1:5000", // TODO: derive this from OS hostname
-		BindAddr:           "0.0.0.0:5000",
-		IntroducerBindAddr: "0.0.0.0:6000",
+		BindAddr:           ":5000",
+		IntroducerBindAddr: ":6000",
 		Introducer:         "",
 		IsIntroducer:       false,
 		MembershipHTTP:     ":8080",
@@ -184,13 +186,14 @@ func LoadFromFlags() (Config, error) {
 	flag.StringVar(&def.HydfsFileDir, "hydfs-file-dir", def.HydfsFileDir, "directory for storing files on hydfs nodes")
 	flag.StringVar(&def.LocalFileDir, "local-file-dir", def.LocalFileDir, "directory for storing local files on nodes")
 	flag.IntVar(&def.ReplicationFactor, "replication-factor", def.ReplicationFactor, "replication factor for stored files")
+	flag.BoolVar(&def.IsCtlClient, "is-ctl-client", def.IsCtlClient, "true if this config is being loaded into a hydfsctl client")
 
 	// bootstrap flags
 	flag.StringVar(&def.BindAddr, "bind", def.BindAddr, "bind UDP addr (ip:port)")
 	flag.StringVar(&def.SelfAddr, "self", def.SelfAddr, "self advertised UDP addr (ip:port)")
 	flag.StringVar(&def.Introducer, "introducer", def.Introducer, "introducer UDP addr (optional)")
 	flag.BoolVar(&def.IsIntroducer, "is-introducer", def.IsIntroducer, "this node is the introducer")
-	flag.StringVar(&def.MembershipHTTP, "membership", def.MembershipHTTP, "membership http addr (:port or ip:port)")
+	flag.StringVar(&def.MembershipHTTP, "membership-http", def.MembershipHTTP, "membership http addr (:port or ip:port)")
 
 	// cluster knobs (introducer or CLI changes)
 	mode := flag.String("mode", string(def.Mode), "protocol mode: pingack|gossip")
@@ -208,7 +211,9 @@ func LoadFromFlags() (Config, error) {
 	flag.Parse()
 
 	if def.Env == "dev" {
-		def.SelfAddr = "localhost" + def.BindAddr
+		def.SelfAddr = "127.0.0.1" + def.BindAddr
+		def.HydfsFileDir = "../" + def.BindAddr[1:] + def.HydfsFileDir
+		def.LocalFileDir = "../" + def.BindAddr[1:] + def.LocalFileDir
 	} else {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
@@ -222,6 +227,10 @@ func LoadFromFlags() (Config, error) {
 		return Config{}, errors.New("invalid mode")
 	}
 
+	if def.IsCtlClient {
+		// skip membership validations for hydfsctl clients
+		return def, nil
+	}
 	// centralized checks
 	if err := ValidateLocalBootstrap(&def); err != nil {
 		return Config{}, err

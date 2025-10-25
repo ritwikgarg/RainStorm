@@ -58,6 +58,7 @@ func ensureParentDir(path string) error {
 func (c *client) cmdCreate(localFileName, hydfsName, consistencyLevel string) error {
 	// Open local file
 	localFilePath := filepath.Join(c.cfg.LocalFileDir, localFileName)
+	fmt.Print("local file path resolved: " + localFilePath)
 	rc, err := fileReader(localFilePath)
 	if err != nil {
 		return fmt.Errorf("open local file: %w", err)
@@ -74,6 +75,8 @@ func (c *client) cmdCreate(localFileName, hydfsName, consistencyLevel string) er
 	base := ensureHTTPBase(c.cfg.HydfsHTTP)
 	u := fmt.Sprintf("%s/v1/user/create_with_data?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hydfsName), minReplies)
+
+	fmt.Println("\nUploading to", u)
 
 	// Send HTTP POST
 	req, err := http.NewRequest(http.MethodPost, u, rc)

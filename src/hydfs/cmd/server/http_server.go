@@ -93,6 +93,7 @@ func (s *HTTPServer) localCreateWithReader(fileName, clientID string, clientSeq 
 
 // Public path calls this variant: local create using temp file path.
 func (s *HTTPServer) localCreateWithData(fileName, clientID string, clientSeq uint64, ts time.Time, tmpPath string) (*storage.FileOpResult, error) {
+	fmt.Printf("localCreateWithData called with tmpPath: %s, fileName: %s\n", tmpPath, fileName)
 	f, err := os.Open(tmpPath)
 	if err != nil {
 		return nil, err
