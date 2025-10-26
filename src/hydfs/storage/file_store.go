@@ -8,13 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
 
 type FileOpResult struct {
 	FileName  string    `json:"file_name"`
-	FileID    string    `json:"file_id"`
+	FileToken string    `json:"file_token"`
 	Version   uint64    `json:"version"`
 	Bytes     int64     `json:"bytes"`
 	OpID      string    `json:"op_id"`
@@ -24,10 +25,10 @@ type FileOpResult struct {
 }
 
 type GetResult struct {
-	FileName string `json:"file_name"`
-	FileID   string `json:"file_id"`
-	Version  uint64 `json:"version"`
-	Bytes    int64  `json:"bytes"`
+	FileName  string `json:"file_name"`
+	FileToken string `json:"file_token"`
+	Version   uint64 `json:"version"`
+	Bytes     int64  `json:"bytes"`
 }
 
 type FileStore struct {
@@ -35,7 +36,7 @@ type FileStore struct {
 	NodeID nodeid.NodeID          // placeholder for membership integration
 	Log    *logging.Logger        // logger for operations
 	mu     sync.Mutex             // protects fileMu map
-	fileMu map[string]*sync.Mutex // fileID -> lock
+	fileMu map[string]*sync.Mutex // fileToken -> lock
 }
 
 func NewFileStore(paths *FSPaths, nodeID nodeid.NodeID, log *logging.Logger) *FileStore {
@@ -47,12 +48,12 @@ func NewFileStore(paths *FSPaths, nodeID nodeid.NodeID, log *logging.Logger) *Fi
 	}
 }
 
-func (fs *FileStore) lockFile(fileID string) func() {
+func (fs *FileStore) lockFile(fileToken string) func() {
 	fs.mu.Lock()
-	m := fs.fileMu[fileID]
+	m := fs.fileMu[fileToken]
 	if m == nil {
 		m = &sync.Mutex{}
-		fs.fileMu[fileID] = m
+		fs.fileMu[fileToken] = m
 	}
 	fs.mu.Unlock()
 	m.Lock()
@@ -60,12 +61,13 @@ func (fs *FileStore) lockFile(fileID string) func() {
 }
 
 func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clientSeq uint64, ts time.Time) (*FileOpResult, error) {
-	fileID := ids.FileIDHex(fileName)
+	fileToken := ids.FileToken64(fileName)
+	fileTokenStr := strconv.FormatUint(fileToken, 10)
 
 	// checks if file already exists, if so, no-op
-	ok, err := fs.Paths.FileDirsExist(fileID)
+	ok, err := fs.Paths.FileDirsExist(fileToken)
 	if err == nil {
-		fs.Log.Done("file already exists", fileID, 0, 0)
+		fs.Log.Done("file already exists", fileTokenStr, 0, 0)
 		return nil, os.ErrExist
 	}
 	if ok {
@@ -73,21 +75,21 @@ func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clien
 	}
 
 	// create the file directory
-	if err := fs.Paths.CreateFileDirs(fileID); err != nil {
-		fs.Log.Done("file dir creation failed", fileID, 0, 0)
+	if err := fs.Paths.CreateFileDirs(fileToken); err != nil {
+		fs.Log.Done("file dir creation failed", fileTokenStr, 0, 0)
 		return nil, err
 	}
 
-	fs.Log.Receive("create", fileID, "", 0)
-	manifestPath := fs.Paths.ManifestPath(fileID)    // path to manifest.json for this fileID
+	fs.Log.Receive("create", fileTokenStr, "", 0)
+	manifestPath := fs.Paths.ManifestPath(fileToken) // path to manifest.json for this fileToken
 	if _, err := os.Stat(manifestPath); err == nil { // check if manifest already exists
-		fs.Log.Done("manifest file already exists", fileID, 0, 0)
+		fs.Log.Done("manifest file already exists", fileTokenStr, 0, 0)
 		return nil, os.ErrExist
 	}
 
 	m := &Manifest{
 		FileName:   fileName,
-		FileID:     fileID,
+		FileToken:  fileTokenStr,
 		Version:    1,
 		Ops:        []AppendOp{},
 		Created:    time.Now(),
@@ -108,34 +110,35 @@ func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clien
 }
 
 func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clientSeq uint64, ts time.Time) (*FileOpResult, error) {
-	fileID := ids.FileIDHex(fileName)
+	fileToken := ids.FileToken64(fileName)
+	fileTokenStr := strconv.FormatUint(fileToken, 10)
 	fs.Log.Receive("append", fileName, clientID, 0) // log the size
 
 	// ensure dirs exist
-	ok, err := fs.Paths.FileDirsExist(fileID)
+	ok, err := fs.Paths.FileDirsExist(fileToken)
 	if err != nil {
-		fs.Log.Done("file dir does not exist", fileID, 0, 0)
+		fs.Log.Done("file dir does not exist", fileTokenStr, 0, 0)
 		return nil, os.ErrNotExist
 	}
 	if !ok {
 		return nil, os.ErrNotExist
 	}
 
-	manifestPath := fs.Paths.ManifestPath(fileID)
+	manifestPath := fs.Paths.ManifestPath(fileToken)
 	if _, err := os.Stat(manifestPath); err != nil { // check if manifest already exists
-		fs.Log.Done("manifest file doesn't exist", fileID, 0, 0)
+		fs.Log.Done("manifest file doesn't exist", fileTokenStr, 0, 0)
 		return nil, os.ErrNotExist
 	}
 
 	// write chunk files first
-	chunkIDs, total, err := WriteChunks(fs.Paths.ChunksDir(fileID), r)
+	chunkIDs, total, err := WriteChunks(fs.Paths.ChunksDir(fileToken), r)
 	if err != nil {
 		return nil, err
 	}
 
 	// TODO: remove locking in favour of per write pending manifest
 	// critical section: manifest load -> modify -> save
-	unlock := fs.lockFile(fileID)
+	unlock := fs.lockFile(fileTokenStr)
 	defer unlock()
 
 	m, err := LoadManifest(manifestPath)
@@ -146,7 +149,7 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 		return nil, fmt.Errorf("manifest file not found: %s", fileName)
 	}
 
-	opID := ids.AppendOpID(fileID, clientID, clientSeq, ts, chunkIDs)
+	opID := ids.AppendOpID(fileTokenStr, clientID, clientSeq, ts, chunkIDs)
 	op := AppendOp{
 		ChunkIDs:  chunkIDs,
 		Timestamp: ts,
@@ -167,7 +170,7 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 
 	return &FileOpResult{
 		FileName:  fileName,
-		FileID:    fileID,
+		FileToken: fileTokenStr,
 		Version:   m.Version,
 		Bytes:     total,
 		OpID:      opID,
@@ -177,27 +180,28 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 	}, nil
 }
 
-func (fs *FileStore) GetFile(fileName string, fileID string, w io.Writer) (*GetResult, error) {
-
+func (fs *FileStore) GetFile(fileName string, w io.Writer) (*GetResult, error) {
 	fs.Log.Receive("get", fileName, "", 0)
+	fileToken := ids.FileToken64(fileName)
+	fileTokenStr := strconv.FormatUint(fileToken, 10)
 
 	// checks if file exists, if not, no-op
-	ok, err := fs.Paths.FileDirsExist(fileID)
+	ok, err := fs.Paths.FileDirsExist(fileToken)
 	if err != nil {
-		fs.Log.Done("file dir does not exist", fileID, 0, 0)
+		fs.Log.Done("file dir does not exist", fileTokenStr, 0, 0)
 		return nil, os.ErrNotExist
 	}
 	if !ok {
 		return nil, os.ErrNotExist
 	}
 
-	manifestPath := fs.Paths.ManifestPath(fileID)    // path to manifest.json for this fileID
+	manifestPath := fs.Paths.ManifestPath(fileToken) // path to manifest.json for this fileToken
 	if _, err := os.Stat(manifestPath); err != nil { // check if manifest already exists
-		fs.Log.Done("manifest file does not exist", fileID, 0, 0)
+		fs.Log.Done("manifest file does not exist", fileTokenStr, 0, 0)
 		return nil, os.ErrNotExist
 	}
 
-	mPath := fs.Paths.ManifestPath(fileID)
+	mPath := fs.Paths.ManifestPath(fileToken)
 	m, err := LoadManifest(mPath)
 	if err != nil {
 		return nil, err
@@ -208,7 +212,7 @@ func (fs *FileStore) GetFile(fileName string, fileID string, w io.Writer) (*GetR
 	// m.SortOps()
 	var total int64
 	for _, op := range m.Ops {
-		n, err := ReadChunks(fs.Paths.ChunksDir(fileID), op.ChunkIDs, w)
+		n, err := ReadChunks(fs.Paths.ChunksDir(fileToken), op.ChunkIDs, w)
 		if err != nil {
 			return nil, err
 		}
@@ -217,16 +221,18 @@ func (fs *FileStore) GetFile(fileName string, fileID string, w io.Writer) (*GetR
 	fs.Log.Done("get", fileName, m.Version, total)
 
 	return &GetResult{
-		FileName: fileName,
-		FileID:   fileID,
-		Version:  m.Version,
-		Bytes:    total,
+		FileName:  fileName,
+		FileToken: fileTokenStr,
+		Version:   m.Version,
+		Bytes:     total,
 	}, nil
 }
 
 func (fs *FileStore) GetManifest(fileName string) (*Manifest, error) {
-	fileID := ids.FileIDHex(fileName)
-	manifestPath := fs.Paths.ManifestPath(fileID)
+	fileToken := ids.FileToken64(fileName)
+	fs.Log.Receive("get manifest", fileName, "", 0)
+
+	manifestPath := fs.Paths.ManifestPath(fileToken)
 	m, err := LoadManifest(manifestPath)
 	if err != nil {
 		return nil, err

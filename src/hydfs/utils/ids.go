@@ -26,10 +26,10 @@ import (
 
 // FileIDHex returns a 64-character lowercase hexadecimal string
 // representing SHA-256(fileName). This serves as the file's unique ID.
-func FileIDHex(fileName string) string {
-	sum := sha256.Sum256([]byte(fileName))
-	return hex.EncodeToString(sum[:]) // 256-bit, uniform, stable ID
-}
+// func FileIDHex(fileName string) string {
+// 	sum := sha256.Sum256([]byte(fileName))
+// 	return hex.EncodeToString(sum[:]) // 256-bit, uniform, stable ID
+// }
 
 // FileToken64 derives a 64-bit ring token from the same SHA-256 digest.
 // The token is used when placing files and nodes on the consistent hash ring.
@@ -47,11 +47,11 @@ func NodeToken64(nodeID nodeid.NodeID) uint64 {
 		uint64(sum[4])<<24 | uint64(sum[5])<<16 | uint64(sum[6])<<8 | uint64(sum[7])
 }
 
-func AppendOpID(fileID, clientID string, clientSeq uint64, ts time.Time, chunkIDs []string) string {
+func AppendOpID(fileToken string, clientID string, clientSeq uint64, ts time.Time, chunkIDs []string) string {
 	h := sha256.New()
 
-	// add fileID and clientID with separators to avoid ambiguity
-	h.Write([]byte(fileID))
+	// add fileToken and clientID with separators to avoid ambiguity
+	h.Write([]byte(fileToken))
 	h.Write([]byte{0})
 	h.Write([]byte(clientID))
 	h.Write([]byte{0})

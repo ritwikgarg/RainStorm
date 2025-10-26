@@ -18,7 +18,7 @@ type AppendOp struct {
 }
 
 type Manifest struct {
-	FileID     string     `json:"file_id"`     // HyDFS file ID
+	FileToken  string     `json:"file_token"`  // HyDFS file token
 	FileName   string     `json:"file_name"`   // HyDFS file name
 	Version    uint64     `json:"version"`     // incremented on each change
 	Ops        []AppendOp `json:"ops"`         // ordered list of append operations

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // FSPaths defines the directory layout for all stored files.
@@ -46,36 +47,36 @@ func (p *FSPaths) LocalFilePath(localFileName string) string {
 	return filepath.Join(p.LocalDir, localFileName)
 }
 
-// FileDir returns the directory path for a specific fileID.
-func (p *FSPaths) FileDir(fileID string) string {
-	return filepath.Join(p.FilesDir, fileID) // hyDFSDir/files/<fileID>
+// FileDir returns the directory path for a specific fileToken.
+func (p *FSPaths) FileDir(fileToken uint64) string {
+	return filepath.Join(p.FilesDir, strconv.FormatUint(fileToken, 10)) // hyDFSDir/files/<fileToken>
 }
 
 // ManifestPath returns the path to manifest.json for a file.
-func (p *FSPaths) ManifestPath(fileID string) string {
-	return filepath.Join(p.FileDir(fileID), "manifest.json") // hyDFSDir/files/<fileID>/manifest.json
+func (p *FSPaths) ManifestPath(fileToken uint64) string {
+	return filepath.Join(p.FileDir(fileToken), "manifest.json") // hyDFSDir/files/<fileToken>/manifest.json
 }
 
 // TempManifestPath returns the temp path used for atomic manifest writes.
-func (p *FSPaths) TempManifestPath(fileID string) string {
-	return p.ManifestPath(fileID) + ".tmp" // hyDFSDir/files/<fileID>/manifest.json.tmp
+func (p *FSPaths) TempManifestPath(fileToken uint64) string {
+	return p.ManifestPath(fileToken) + ".tmp" // hyDFSDir/files/<fileToken>/manifest.json.tmp
 }
 
-// ChunksDir returns the chunks directory for a specific fileID.
-func (p *FSPaths) ChunksDir(fileID string) string {
-	return filepath.Join(p.FileDir(fileID), "chunks") // hyDFSDir/files/<fileID>/chunks
+// ChunksDir returns the chunks directory for a specific fileToken.
+func (p *FSPaths) ChunksDir(fileToken uint64) string {
+	return filepath.Join(p.FileDir(fileToken), "chunks") // hyDFSDir/files/<fileToken>/chunks
 }
 
 // ChunkPath returns the full path to a chunk file.
-func (p *FSPaths) ChunkPath(fileID, chunkID string) string {
-	return filepath.Join(p.ChunksDir(fileID), chunkID) + ".bin" // hyDFSDir/files/<fileID>/chunks/<chunkID>.bin
+func (p *FSPaths) ChunkPath(fileToken uint64, chunkID string) string {
+	return filepath.Join(p.ChunksDir(fileToken), chunkID) + ".bin" // hyDFSDir/files/<fileToken>/chunks/<chunkID>.bin
 }
 
 // FileDirsExist checks whether the file and chunks directories exist.
 // Returns true only if both directories already exist.
-func (p *FSPaths) FileDirsExist(fileID string) (bool, error) {
-	fileDir := p.FileDir(fileID)
-	chunksDir := p.ChunksDir(fileID)
+func (p *FSPaths) FileDirsExist(fileToken uint64) (bool, error) {
+	fileDir := p.FileDir(fileToken)
+	chunksDir := p.ChunksDir(fileToken)
 
 	for _, dir := range []string{fileDir, chunksDir} {
 		info, err := os.Stat(dir)
@@ -92,11 +93,11 @@ func (p *FSPaths) FileDirsExist(fileID string) (bool, error) {
 	return true, nil
 }
 
-// CreateFileDirs creates the file and chunks directories for the given fileID.
+// CreateFileDirs creates the file and chunks directories for the given fileToken.
 // It does not check if they already exist.
-func (p *FSPaths) CreateFileDirs(fileID string) error {
-	fileDir := p.FileDir(fileID)
-	chunksDir := p.ChunksDir(fileID)
+func (p *FSPaths) CreateFileDirs(fileToken uint64) error {
+	fileDir := p.FileDir(fileToken)
+	chunksDir := p.ChunksDir(fileToken)
 	for _, dir := range []string{fileDir, chunksDir} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return fmt.Errorf("create dir %s: %w", dir, err)

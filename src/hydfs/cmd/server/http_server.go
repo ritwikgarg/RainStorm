@@ -126,8 +126,7 @@ func (s *HTTPServer) localAppend(fileName, clientID string, clientSeq uint64, ts
 
 // shared helper: stream from local store to the provided writer
 func (s *HTTPServer) streamLocalGet(fileName string, w io.Writer) (*storage.GetResult, error) {
-	fileID := ids.FileIDHex(fileName)
-	return s.FileStore.GetFile(fileName, fileID, w)
+	return s.FileStore.GetFile(fileName, w)
 }
 
 // readReplicaMultipart reads a multipart/mixed response from a replica.
@@ -723,7 +722,7 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	type respBody struct {
 		FileName       string     `json:"file_name"`
 		LocalFileName  string     `json:"local_file_name"`
-		FileID         string     `json:"file_id"`
+		FileToken      string     `json:"file_token"`
 		ChosenReplica  string     `json:"chosen_replica"`
 		ChosenVersion  uint64     `json:"chosen_version"`
 		ChosenUpdated  time.Time  `json:"chosen_last_update"`
@@ -749,7 +748,7 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	out := respBody{
 		FileName:       HyDFSfileName,
 		LocalFileName:  localFileName,
-		FileID:         ids.FileIDHex(HyDFSfileName),
+		FileToken:      strconv.FormatUint(ids.FileToken64(HyDFSfileName), 10),
 		ChosenReplica:  chosenNode.NodeIDToString(),
 		ChosenVersion:  chosenVersion,
 		ChosenUpdated:  chosenLU,
@@ -871,7 +870,7 @@ func (s *HTTPServer) handleReplicaManifest(w http.ResponseWriter, r *http.Reques
 // Streams file bytes + JSON metadata using multipart/mixed.
 //
 // Part 1: application/octet-stream (file bytes, streamed)
-// Part 2: application/json         (GetResult with FileID, Version, Bytes, ...)
+// Part 2: application/json         (GetResult with FileToken, Version, Bytes, ...)
 func (s *HTTPServer) handleReplicaGet(w http.ResponseWriter, r *http.Request) {
 	fileName := r.URL.Query().Get("hydfs_file_name")
 
