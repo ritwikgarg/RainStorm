@@ -107,7 +107,7 @@ func Defaults() Config {
 		MembershipHTTP:     ":8080",
 
 		// --------------- Environment config ----------------
-		Env: "dev",
+		Env: "prod",
 	}
 }
 
