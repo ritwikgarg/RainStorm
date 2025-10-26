@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hydfs-g33/config"
 	"hydfs-g33/hydfs/storage"
+	generic_utils "hydfs-g33/utils"
 	"io"
 	"log"
 	"net/http"
@@ -138,12 +139,12 @@ func (c *client) cmdCreate(localFileName, hydfsName, consistencyLevel string) er
 	for i, r := range out.Received {
 		if r.Result != nil {
 			res := r.Result
-			fmt.Printf("  [%d] %-20s status=%d self=%v\n", i, r.Addr, r.Status, r.Self)
+			fmt.Printf("  [%d] %-20s status=%d self=%v\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self)
 			fmt.Printf("       file_id=%s version=%d bytes=%d\n", res.FileID, res.Version, res.Bytes)
 			fmt.Printf("       op_id=%s ts=%s client=%s seq=%d\n",
 				res.OpID, res.Timestamp.Format(time.RFC3339Nano), res.ClientID, res.ClientSeq)
 		} else {
-			fmt.Printf("  [%d] %-20s status=%d self=%v err=%s\n", i, r.Addr, r.Status, r.Self, r.Err)
+			fmt.Printf("  [%d] %-20s status=%d self=%v err=%s\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self, r.Err)
 		}
 	}
 	return nil

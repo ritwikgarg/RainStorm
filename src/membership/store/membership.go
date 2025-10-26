@@ -6,6 +6,7 @@ import (
 	"hydfs-g33/config"
 	nodeid "hydfs-g33/membership/node"
 	colors "hydfs-g33/membership/utils"
+	generic_utils "hydfs-g33/utils"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -401,7 +402,7 @@ func (s *Store) PrintSnapshot() {
 	log.Printf("== %s @ %s  -> Total Count: %d ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"), len(membershipList))
 	for _, m := range membershipList {
 		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
-			m.ID.NodeIDToString(), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
+			generic_utils.ResolveDNSFromIP(m.ID.NodeIDToString()), m.Incarnation, m.State, m.LastUpdate.Format("2006-01-02 15:04:05"))
 	}
 	if len(membershipList) == 0 {
 		log.Println("  (empty)")

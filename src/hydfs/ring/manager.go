@@ -3,8 +3,10 @@ package ring
 import (
 	"context"
 	"fmt"
+	ascii_ring "hydfs-g33/hydfs/utils"
 	ids "hydfs-g33/hydfs/utils"
 	store "hydfs-g33/membership/store"
+	generic_utils "hydfs-g33/utils"
 	"sync"
 )
 
@@ -44,10 +46,12 @@ func (m *Manager) UpdateRingFromMembership(st *store.Store) {
 	m.cur = r
 	m.mu.Unlock()
 	fmt.Printf("[ring] updated: %d nodes\n", r.Len())
-	fmt.Printf("[ring] nodes: ")
+
+	nodeIPs := make([]string, 0, r.Len())
 	for _, n := range r.nodes {
-		fmt.Printf(" %s", n.NodeID.NodeIDToString())
+		nodeIPs = append(nodeIPs, generic_utils.ResolveDNSFromIP(n.NodeID.NodeIDToString()))
 	}
+	ascii_ring.PrintAsciiRingWithLegend(nodeIPs)
 	fmt.Println()
 }
 
