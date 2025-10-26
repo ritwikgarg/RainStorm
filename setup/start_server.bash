@@ -101,7 +101,7 @@ sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
 echo "Creating new tmux session: $TMUX_SESSION"
 
 sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run main.go -is-ctl-client 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run hydfsctl_daemon.go -is-ctl-client 2>&1 | tee out.log"
 
 echo "Tmux session '$TMUX_SESSION' created."
 echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
