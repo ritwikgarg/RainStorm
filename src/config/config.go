@@ -217,6 +217,8 @@ func LoadFromFlags() (Config, error) {
 	} else {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
+		def.HydfsFileDir = ".." + def.HydfsFileDir
+		def.LocalFileDir = ".." + def.LocalFileDir
 	}
 
 	// apply selected mode
