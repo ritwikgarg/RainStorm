@@ -68,6 +68,9 @@ func (rm *ReplicaManager) ReconcileLocal(self Node, oldRing, newRing *Ring) Loca
 
 	joined, left := diffRings(oldRing, newRing)
 
+	fmt.Printf("Joined nodes: %v\n", joined)
+	fmt.Printf("Left nodes: %v\n", left)
+
 	// JOINs (computed on NEW ring)
 	for _, joinedNode := range joined {
 		rm.localPlanJoin(&lp, self, newRing, joinedNode)
@@ -88,6 +91,9 @@ func (rm *ReplicaManager) localPlanJoin(lp *LocalPlan, self Node, newRing *Ring,
 	if newRing.Len() == 0 {
 		return
 	}
+
+	fmt.Print("Calculating join plan for node: ", joinedNode.NodeID.NodeIDToString(), "\n")
+
 	donor := newRing.SuccNode(joinedNode)                      // succ(J) on NEW ring
 	uStart := newRing.PredNodeN(joinedNode, replicationFactor) // pred^{k-1}(J)
 

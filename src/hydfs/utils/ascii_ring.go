@@ -7,7 +7,7 @@ import (
 
 // printAsciiRingWithLegend prints a ring-shaped layout and a legend mapping
 // node numbers to their actual IDs or hostnames.
-func PrintAsciiRingWithLegend(nodes []string) {
+func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 	n := len(nodes)
 	if n == 0 {
 		fmt.Println("(no nodes)")
@@ -64,7 +64,7 @@ func PrintAsciiRingWithLegend(nodes []string) {
 	// legend
 	fmt.Println("Legend:")
 	for i, node := range nodes {
-		fmt.Printf("  %d → %s\n", i+1, node)
+		fmt.Printf("  %d → %s → %s\n", i+1, node, ringNodesIDs[i])
 	}
 	fmt.Println()
 }
