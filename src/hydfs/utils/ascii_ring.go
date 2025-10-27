@@ -3,10 +3,11 @@ package utils
 import (
 	"fmt"
 	"math"
+	"regexp"
 )
 
-// printAsciiRingWithLegend prints a ring-shaped layout and a legend mapping
-// node numbers to their actual IDs or hostnames.
+// PrintAsciiRingWithLegend prints a ring layout and legend mapping
+// nodes (short form) to their actual IDs / hostnames.
 func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 	n := len(nodes)
 	if n == 0 {
@@ -14,7 +15,6 @@ func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 		return
 	}
 
-	// grid parameters
 	size := 15
 	radius := float64(size) / 2
 	center := size / 2
@@ -26,6 +26,20 @@ func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 		for j := range grid[i] {
 			grid[i][j] = ' '
 		}
+	}
+
+	// helper: extract last two digits from hostname like "fa25-cs425-3306@cs.illinois.edu"
+	shortName := func(full string) string {
+		re := regexp.MustCompile(`(\d{2})(?:@|$)`)
+		m := re.FindStringSubmatch(full)
+		if len(m) > 1 {
+			return m[1]
+		}
+		// fallback: last 2 chars if pattern not found
+		if len(full) >= 2 {
+			return full[len(full)-2:]
+		}
+		return full
 	}
 
 	// node positions around the circle
@@ -45,9 +59,9 @@ func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 		drawLine(grid, a.x, a.y, b.x, b.y, '-')
 	}
 
-	// draw node labels (numbers)
+	// draw node short labels (like "06", "09", etc.)
 	for i, p := range positions {
-		label := []rune(fmt.Sprintf("%d", i+1))
+		label := []rune(shortName(nodes[i]))
 		for k, r := range label {
 			if p.y >= 0 && p.y < size && p.x+k >= 0 && p.x+k < size {
 				grid[p.y][p.x+k] = r
@@ -64,40 +78,47 @@ func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 	// legend
 	fmt.Println("Legend:")
 	for i, node := range nodes {
-		fmt.Printf("  %d → %s → %s\n", i+1, node, ringNodesIDs[i])
+		fmt.Printf("  %s → %s → %s\n", shortName(node), node, ringNodesIDs[i])
 	}
 	fmt.Println()
 }
 
-// simple ASCII line drawing (Bresenham)
-func drawLine(grid [][]rune, x0, y0, x1, y1 int, ch rune) {
-	dx := int(math.Abs(float64(x1 - x0)))
-	dy := int(math.Abs(float64(y1 - y0)))
+// drawLine connects two grid points roughly with char c.
+func drawLine(grid [][]rune, x1, y1, x2, y2 int, c rune) {
+	dx := abs(x2 - x1)
+	dy := abs(y2 - y1)
 	sx := -1
-	if x0 < x1 {
+	if x1 < x2 {
 		sx = 1
 	}
 	sy := -1
-	if y0 < y1 {
+	if y1 < y2 {
 		sy = 1
 	}
 	err := dx - dy
 
 	for {
-		if x0 >= 0 && x0 < len(grid) && y0 >= 0 && y0 < len(grid) && grid[y0][x0] == ' ' {
-			grid[y0][x0] = ch
+		if y1 >= 0 && y1 < len(grid) && x1 >= 0 && x1 < len(grid[y1]) {
+			grid[y1][x1] = c
 		}
-		if x0 == x1 && y0 == y1 {
+		if x1 == x2 && y1 == y2 {
 			break
 		}
 		e2 := 2 * err
 		if e2 > -dy {
 			err -= dy
-			x0 += sx
+			x1 += sx
 		}
 		if e2 < dx {
 			err += dx
-			y0 += sy
+			y1 += sy
 		}
 	}
+}
+
+func abs(a int) int {
+	if a < 0 {
+		return -a
+	}
+	return a
 }
