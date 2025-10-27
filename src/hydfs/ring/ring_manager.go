@@ -76,11 +76,13 @@ func (m *Manager) UpdateRingFromMembership(st *store.Store) {
 	// Pretty print ring
 	nodeIPs := make([]string, 0, newRing.Len())
 	nodeIDs := make([]string, 0, newRing.Len())
+	nodeTokens := make([]uint64, 0, newRing.Len())
 	for _, n := range newRing.nodes {
 		nodeIPs = append(nodeIPs, generic_utils.ResolveDNSFromIP(n.NodeID.NodeIDToString()))
 		nodeIDs = append(nodeIDs, n.NodeID.NodeIDToString())
+		nodeTokens = append(nodeTokens, n.Token)
 	}
-	ascii_ring.PrintAsciiRingWithLegend(nodeIPs, nodeIDs)
+	ascii_ring.PrintAsciiRingWithLegend(nodeIPs, nodeIDs, nodeTokens)
 	fmt.Println()
 
 	// Nothing else to do if we don't have an old ring yet (first build) or no self

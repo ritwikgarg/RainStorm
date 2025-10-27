@@ -65,7 +65,7 @@ func shortTwoDigits(s string) string {
 }
 
 // PrintAsciiRingWithLegend prints the ring; labels are the last two digits (e.g., 06).
-func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
+func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string, ringNodeTokens []uint64) {
 	n := len(nodes)
 	if n == 0 {
 		fmt.Println("(no nodes)")
@@ -126,7 +126,7 @@ func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
 	// legend
 	fmt.Println("Legend:")
 	for i, node := range nodes {
-		fmt.Printf("  %s → %s → %s\n", shortTwoDigits(node), node, ringNodesIDs[i])
+		fmt.Printf("  %s → %s → %s → %d \n", shortTwoDigits(node), node, ringNodesIDs[i], ringNodeTokens[i])
 	}
 	fmt.Println()
 }
