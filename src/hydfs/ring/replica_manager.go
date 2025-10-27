@@ -150,13 +150,17 @@ func (rm *ReplicaManager) localPlanLeave(lp *LocalPlan, self Node, oldRing, newR
 			continue // not my job
 		}
 		left := newRing.PredNode(on)
-		R := TokenRange{Start: left.Token, End: on.Token}
 
-		if r == -1 {
+		R := TokenRange{}
+		targetNew := Node{}
+
+		if r >= 0 {
+			R = TokenRange{Start: left.Token, End: on.Token}
+			targetNew = oldRing.SuccNodeN(on, replicationFactor)
+		} else if r == -1 {
 			R = TokenRange{Start: left.Token, End: leftNode.Token}
+			targetNew = oldRing.SuccNodeN(on, replicationFactor-1)
 		}
-
-		targetNew := oldRing.SuccNodeN(on, replicationFactor)
 
 		lp.Pushes = append(lp.Pushes, TransferPlan{
 			From:  self,
