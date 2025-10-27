@@ -67,11 +67,6 @@ func (p *FSPaths) ChunksDir(fileToken uint64) string {
 	return filepath.Join(p.FileDir(fileToken), "chunks") // hyDFSDir/files/<fileToken>/chunks
 }
 
-// ChunkPath returns the full path to a chunk file.
-func (p *FSPaths) ChunkPath(fileToken uint64, chunkID string) string {
-	return filepath.Join(p.ChunksDir(fileToken), chunkID) + ".bin" // hyDFSDir/files/<fileToken>/chunks/<chunkID>.bin
-}
-
 // FileDirsExist checks whether the file and chunks directories exist.
 // Returns true only if both directories already exist.
 func (p *FSPaths) FileDirsExist(fileToken uint64) (bool, error) {

@@ -45,12 +45,28 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*HyDFSDa
 	// Context for background services (ring manager, shutdown)
 	ctx, cancel := context.WithCancel(context.Background())
 
+	selfClientSeq := uint64(0)
+
 	// Ring manager (subscribe to membership pub/sub) + router
 	var ringMgr *ring.Manager
 	if st != nil {
 		ringMgr = ring.NewManager(ctx, st, cfg.ReplicationFactor)
 	} else {
 		log.Printf("[daemon] membership store is nil; starting without ring manager (single-node).")
+	}
+
+	var httpMover *ring.HTTPMover
+
+	var fileIndex ring.FileEnumerator = storage.NewFileEnumerator(fs)
+
+	if ringMgr != nil {
+		httpMover = &ring.HTTPMover{
+			Client:        &http.Client{Timeout: 10 * time.Second},
+			Index:         fileIndex,
+			SelfClientSeq: &selfClientSeq,
+			SelfClientID:  selfNodeID.NodeIDToString(),
+		}
+		ringMgr.SetMover(httpMover)
 	}
 
 	var router *routing.Router
@@ -65,7 +81,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*HyDFSDa
 		SelfNodeID:    selfNodeID,
 		Router:        router,
 		HTTP:          &http.Client{Timeout: 10 * time.Second},
-		SelfClientSeq: 0,
+		SelfClientSeq: &selfClientSeq,
 		Config:        cfg,
 	}
 	mux := http.NewServeMux()

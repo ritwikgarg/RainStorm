@@ -38,7 +38,7 @@ type HTTPServer struct {
 	SelfNodeID    nodeid.NodeID // e.g. "http://10.0.0.5:8080"
 	Router        *routing.Router
 	HTTP          *http.Client // reuse for fan-out; set in daemon
-	SelfClientSeq uint64       // client sequence number for all requests from this node (monotonically increasing)
+	SelfClientSeq *uint64      // client sequence number for all requests from this node (monotonically increasing)
 	Config        config.Config
 }
 
@@ -222,7 +222,7 @@ func (s *HTTPServer) fetchManifest(ctx context.Context, addr nodeid.NodeID, HyDF
 }
 
 func (s *HTTPServer) incrementClientSeq() uint64 {
-	return atomic.AddUint64(&s.SelfClientSeq, 1)
+	return atomic.AddUint64(s.SelfClientSeq, 1)
 }
 
 func ensureHTTPBase(addr string) string {
@@ -339,7 +339,7 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 			// Local create path (replica-only behavior)
 			fmt.Println("Replica node ID:", rp.NodeID.NodeIDToString(), "Self node ID:", s.SelfNodeID.NodeIDToString())
 			if rp.NodeID == s.SelfNodeID {
-				res, err := s.localCreateWithData(HyDFSFileName, clientID, s.SelfClientSeq, timestamp, tmp)
+				res, err := s.localCreateWithData(HyDFSFileName, clientID, *s.SelfClientSeq, timestamp, tmp)
 				if err != nil {
 					ch <- reply{Addr: clientID, Status: 0, Err: "local create: " + err.Error(), Self: true}
 					return
@@ -475,7 +475,7 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			if rp.NodeID == s.SelfNodeID {
 				// Local append path (replica-only behavior)
-				res, err := s.localAppend(HyDFSFileName, clientID, s.SelfClientSeq, timestamp, tmp)
+				res, err := s.localAppend(HyDFSFileName, clientID, *s.SelfClientSeq, timestamp, tmp)
 				if err != nil {
 					ch <- reply{Addr: clientID, Status: 0, Err: "local append: " + err.Error(), Self: true}
 					return
