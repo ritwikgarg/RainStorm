@@ -61,6 +61,11 @@ func (n NodeID) NodeIDToString() string {
 	return fmt.Sprintf("%s@%d", n.EP.EndpointToString(), n.TimeStamp)
 }
 
+// GetTimestamp returns the boot timestamp of the NodeID.
+func (n NodeID) GetTimestamp() uint64 {
+	return n.TimeStamp
+}
+
 // Parse parses a NodeID string produced by String(): "a.b.c.d:port@<unixTimeStamp>".
 func ParseStringToNodeID(s string) (NodeID, error) {
 	parts := strings.Split(s, "@")

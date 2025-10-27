@@ -99,10 +99,34 @@ func (rm *ReplicaManager) localPlanJoin(lp *LocalPlan, self Node, newRing *Ring,
 
 	fmt.Print("Calculating join plan for node: ", joinedNode.NodeID.NodeIDToString(), "\n")
 
+	// Special case: if newRing has <= RF nodes, only the node with smallest timestamp
+	// pushes full data to the new node.
+	if newRing.Len() <= replicationFactor {
+		// Find the node with the smallest timestamp in the new ring
+		var donor Node
+		var minTimestamp uint64 = ^uint64(0) // max uint64
+		for _, n := range newRing.nodes {
+			timeStamp := n.NodeID.GetTimestamp()
+			if timeStamp < minTimestamp {
+				minTimestamp = timeStamp
+				donor = n
+			}
+		}
+
+		if sameNode(donor, self) {
+			lp.Pushes = append(lp.Pushes, TransferPlan{
+				From:  self,
+				To:    joinedNode,
+				Range: TokenRange{Start: 0, End: ^uint64(0)}, // full range
+				Note:  "join: donor(self)->new for union U",
+			})
+		}
+		return
+	}
+
 	donor := newRing.SuccNode(joinedNode)                      // succ(J) on NEW ring
 	uStart := newRing.PredNodeN(joinedNode, replicationFactor) // pred^{k-1}(J)
 
-	// TODO: verify if replicationFactor - 1 is valid or if it should be just replicationFactor
 	U := TokenRange{Start: uStart.Token, End: joinedNode.Token} // Calculating range of tokens that need to be transfered
 
 	// If I'm the donor, I push U -> J
@@ -116,13 +140,12 @@ func (rm *ReplicaManager) localPlanJoin(lp *LocalPlan, self Node, newRing *Ring,
 	}
 
 	// If I'm one of the evicted RF-1 nodes, I GC my sub-range.
-	// TODO: check if r should run to rf-2 or rf-1
 	for r := 0; r <= replicationFactor-1; r++ {
 		on := newRing.SuccNodeN(donor, r)
 		if !sameNode(on, self) {
 			continue
 		}
-		left := newRing.PredNodeN(joinedNode, replicationFactor-r) // TODO: check if token ranges are being calculated correctly
+		left := newRing.PredNodeN(joinedNode, replicationFactor-r)
 		right := newRing.PredNodeN(joinedNode, replicationFactor-1-r)
 		Rr := TokenRange{Start: left.Token, End: right.Token}
 		lp.GCs = append(lp.GCs, GCPlan{
