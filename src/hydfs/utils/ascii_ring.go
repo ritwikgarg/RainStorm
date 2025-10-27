@@ -6,83 +6,6 @@ import (
 	"regexp"
 )
 
-// PrintAsciiRingWithLegend prints a ring layout and legend mapping
-// nodes (short form) to their actual IDs / hostnames.
-func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
-	n := len(nodes)
-	if n == 0 {
-		fmt.Println("(no nodes)")
-		return
-	}
-
-	size := 15
-	radius := float64(size) / 2
-	center := size / 2
-
-	// create empty grid
-	grid := make([][]rune, size)
-	for i := range grid {
-		grid[i] = make([]rune, size)
-		for j := range grid[i] {
-			grid[i][j] = ' '
-		}
-	}
-
-	// helper: extract last two digits from hostname like "fa25-cs425-3306@cs.illinois.edu"
-	shortName := func(full string) string {
-		re := regexp.MustCompile(`(\d{2})(?:@|$)`)
-		m := re.FindStringSubmatch(full)
-		if len(m) > 1 {
-			return m[1]
-		}
-		// fallback: last 2 chars if pattern not found
-		if len(full) >= 2 {
-			return full[len(full)-2:]
-		}
-		return full
-	}
-
-	// node positions around the circle
-	type point struct{ x, y int }
-	positions := make([]point, n)
-	for i := 0; i < n; i++ {
-		theta := 2 * math.Pi * float64(i) / float64(n)
-		x := int(math.Round(radius*math.Cos(theta))) + center
-		y := int(math.Round(radius*math.Sin(theta))) + center
-		positions[i] = point{x, y}
-	}
-
-	// draw connecting lines between nodes (rough circle)
-	for i := 0; i < n; i++ {
-		a := positions[i]
-		b := positions[(i+1)%n]
-		drawLine(grid, a.x, a.y, b.x, b.y, '-')
-	}
-
-	// draw node short labels (like "06", "09", etc.)
-	for i, p := range positions {
-		label := []rune(shortName(nodes[i]))
-		for k, r := range label {
-			if p.y >= 0 && p.y < size && p.x+k >= 0 && p.x+k < size {
-				grid[p.y][p.x+k] = r
-			}
-		}
-	}
-
-	// print ring
-	for _, row := range grid {
-		fmt.Println(string(row))
-	}
-	fmt.Println()
-
-	// legend
-	fmt.Println("Legend:")
-	for i, node := range nodes {
-		fmt.Printf("  %s → %s → %s\n", shortName(node), node, ringNodesIDs[i])
-	}
-	fmt.Println()
-}
-
 // drawLine connects two grid points roughly with char c.
 func drawLine(grid [][]rune, x1, y1, x2, y2 int, c rune) {
 	dx := abs(x2 - x1)
@@ -96,7 +19,6 @@ func drawLine(grid [][]rune, x1, y1, x2, y2 int, c rune) {
 		sy = 1
 	}
 	err := dx - dy
-
 	for {
 		if y1 >= 0 && y1 < len(grid) && x1 >= 0 && x1 < len(grid[y1]) {
 			grid[y1][x1] = c
@@ -121,4 +43,90 @@ func abs(a int) int {
 		return -a
 	}
 	return a
+}
+
+// shortTwoDigits extracts the last two digits for labels.
+// Example: "fa25-cs425-3306@cs.illinois.edu" -> "06".
+func shortTwoDigits(s string) string {
+	// Prefer 4 digits before '@' or end, e.g., "-3306@" or "-3306"
+	if m := regexp.MustCompile(`-(\d{4})(?:@|$)`).FindStringSubmatch(s); len(m) == 2 {
+		return m[1][2:] // last two of the 4 digits
+	}
+	// Otherwise: last two consecutive digits anywhere
+	all := regexp.MustCompile(`(\d{2,})`).FindAllStringSubmatch(s, -1)
+	if len(all) > 0 {
+		last := all[len(all)-1][1]
+		if len(last) >= 2 {
+			return last[len(last)-2:]
+		}
+	}
+	// Fallback: "??"
+	return "??"
+}
+
+// PrintAsciiRingWithLegend prints the ring; labels are the last two digits (e.g., 06).
+func PrintAsciiRingWithLegend(nodes []string, ringNodesIDs []string) {
+	n := len(nodes)
+	if n == 0 {
+		fmt.Println("(no nodes)")
+		return
+	}
+	if len(ringNodesIDs) < n {
+		ringNodesIDs = append(ringNodesIDs, make([]string, n-len(ringNodesIDs))...)
+	}
+
+	// Slightly bigger canvas to avoid clipping labels at the edge
+	size := 21
+	radius := float64(size-3) / 2 // leave a margin for 2-char labels
+	center := size / 2
+
+	// empty grid
+	grid := make([][]rune, size)
+	for i := range grid {
+		grid[i] = make([]rune, size)
+		for j := range grid[i] {
+			grid[i][j] = ' '
+		}
+	}
+
+	type pt struct{ x, y int }
+	positions := make([]pt, n)
+	for i := 0; i < n; i++ {
+		theta := 2 * math.Pi * float64(i) / float64(n)
+		x := int(math.Round(radius*math.Cos(theta))) + center
+		y := int(math.Round(radius*math.Sin(theta))) + center
+		positions[i] = pt{x, y}
+	}
+
+	// draw circle segments
+	for i := 0; i < n; i++ {
+		a := positions[i]
+		b := positions[(i+1)%n]
+		drawLine(grid, a.x, a.y, b.x, b.y, '-')
+	}
+
+	// overlay node labels (two chars), centered horizontally on the point
+	for i, p := range positions {
+		lbl := []rune(shortTwoDigits(nodes[i]))
+		var x0 = p.x - (len(lbl) / 2)
+		for k, r := range lbl {
+			x := x0 + k
+			if p.y >= 0 && p.y < size && x >= 0 && x < size {
+				grid[p.y][x] = r
+			}
+		}
+	}
+
+	// print grid
+	for _, row := range grid {
+		fmt.Println(string(row))
+	}
+	fmt.Println()
+
+	// legend
+	fmt.Println("Legend:")
+	for i, node := range nodes {
+		fmt.Printf("  %s → %s → %s\n", shortTwoDigits(node), node, ringNodesIDs[i])
+	}
+	fmt.Println()
 }
