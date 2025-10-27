@@ -2,10 +2,15 @@ package ring
 
 import (
 	"fmt"
+	"hydfs-g33/config"
+	nodeid "hydfs-g33/membership/node"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -186,6 +191,7 @@ type FileEnumerator interface {
 // HTTPMover sends files to peers using the replica-only endpoint and deletes locally for GC.
 type HTTPMover struct {
 	Client        *http.Client
+	Config        config.Config
 	Index         FileEnumerator
 	SelfClientSeq *uint64
 	SelfClientID  string
@@ -201,7 +207,9 @@ func (m *HTTPMover) CopyRange(from Node, to Node, r TokenRange) error {
 	if err != nil {
 		return err
 	}
-	base := "http://" + to.NodeID.EP.EndpointToString()
+
+	replicaEndpoint, err := m.resolveReplicaEndpoint(to.NodeID)
+	base := "http://" + replicaEndpoint
 	now := time.Now().UnixNano()
 
 	for _, f := range files {
@@ -362,4 +370,42 @@ func (r *Ring) indexOfToken(tok uint64) int {
 		return 0
 	}
 	return i
+}
+
+func (m *HTTPMover) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
+
+	replicaEndpoint := rp.EP.EndpointToString()
+	fmt.Println("Resolving replica endpoint for:", replicaEndpoint)
+
+	host, _, err := net.SplitHostPort(replicaEndpoint)
+	if err != nil {
+		log.Printf("invalid replica endpoint %q: %v", replicaEndpoint, err)
+		return "", err
+	}
+	fmt.Println("Host extracted:", host)
+
+	if m.Config.Env == "dev" {
+		port := rp.EP.Port
+
+		_, bindPortStr, err := net.SplitHostPort(m.Config.BindAddr)
+		if err != nil {
+			log.Printf("invalid bind address %q: %v", m.Config.BindAddr, err)
+			return "", err
+		}
+		bindPort, _ := strconv.Atoi(bindPortStr)
+
+		diff := port - uint16(bindPort)
+
+		hydfsHTTPPort, _ := strconv.Atoi(m.Config.HydfsHTTP[1:]) // skip leading ':'
+		fmt.Println("Calculated hydfsHTTPPort:", hydfsHTTPPort)
+
+		replicaEndpoint = fmt.Sprintf("%s:%d", host, hydfsHTTPPort+int(diff))
+	} else {
+		// assuming s.Config.HydfsHTTP already includes :port or prefix
+		replicaEndpoint = fmt.Sprintf("%s%s", host, m.Config.HydfsHTTP)
+	}
+
+	fmt.Println("Resolved replica endpoint to:", replicaEndpoint)
+
+	return replicaEndpoint, nil
 }

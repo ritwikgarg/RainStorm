@@ -62,6 +62,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*HyDFSDa
 	if ringMgr != nil {
 		httpMover = &ring.HTTPMover{
 			Client:        &http.Client{Timeout: 10 * time.Second},
+			Config:        cfg,
 			Index:         fileIndex,
 			SelfClientSeq: &selfClientSeq,
 			SelfClientID:  selfNodeID.NodeIDToString(),
