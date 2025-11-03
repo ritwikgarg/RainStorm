@@ -298,7 +298,7 @@ func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error
 	return nil
 }
 
-// liststore <HyDFSfilename>
+// ls <HyDFSfilename>
 // GET /v1/internal/files/ls?hydfs_file_name=...
 func (c *client) cmdLs(hydfsName string) error {
 	// build request URL
@@ -326,6 +326,11 @@ func (c *client) cmdLs(hydfsName string) error {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return fmt.Errorf("decode response: %w", err)
+	}
+
+	if len(out.Replicas) == 0 {
+		fmt.Printf("file %q not found or has no replicas\n", hydfsName)
+		return nil
 	}
 
 	// print a tidy summary

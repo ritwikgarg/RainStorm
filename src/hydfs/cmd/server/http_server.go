@@ -57,6 +57,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 
 	// --- Internal (admin) endpoints ---
 	//write to handle cmdLs response from ctl getting called by ctl
+	mux.HandleFunc("GET /v1/internal/files/fileexists", s.handleFileExists)
 	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
 	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
 
@@ -72,6 +73,24 @@ func (s *HTTPServer) Register(mux *http.ServeMux) { s.routes(mux) }
 // ----------------------------------------------------------
 // ------------------ INTERNAL HANDLERS ---------------------
 // ----------------------------------------------------------
+
+func (s *HTTPServer) handleFileExists(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	HyDFSfileName := q.Get("hydfs_file_name")
+	fmt.Println("\n\n Handle FileExists called with HyDFSfileName:", HyDFSfileName)
+	if HyDFSfileName == "" {
+		http.Error(w, "hydfs_file_name required", http.StatusBadRequest)
+		return
+	}
+	//check if file exists in HyDFSDir/files/<fileToken> directory
+	exists, err := s.FileStore.Paths.FileDirsExist(ids.FileToken64(HyDFSfileName))
+	if err != nil {
+		http.Error(w, "fileexists: "+err.Error(), http.StatusInternalServerError)
+	}
+	if exists {
+		w.WriteHeader(http.StatusOK)
+	}
+}
 
 func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -89,6 +108,36 @@ func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no replicas available", http.StatusServiceUnavailable)
 	}
 
+	//make an empty slice to store the replica only giving response as statusOK when file exists
+	var respReplica []ring.Node
+
+	//iterate over replicas and call handleFileExists to check if file exists on each replica, store the responses
+	for _, replica := range replicas {
+		replicaEndpoint, err := s.resolveReplicaEndpoint(replica.NodeID)
+		if err != nil {
+			http.Error(w, "resolve replica endpoint: "+err.Error(), http.StatusInternalServerError)
+		}
+		u := fmt.Sprintf("%s/v1/internal/files/fileexists?hydfs_file_name=%s", replicaEndpoint, url.QueryEscape(HyDFSfileName))
+		u = ensureHTTPBase(u)
+		fmt.Println("Replica fileexists URL:", u)
+		req, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			http.Error(w, "new req: "+err.Error(), http.StatusInternalServerError)
+		}
+		resp, err := s.HTTP.Do(req)
+		if err != nil {
+			http.Error(w, "replica fileexists: "+err.Error(), http.StatusInternalServerError)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			http.Error(w, "file does not exist on replica: "+replica.NodeID.NodeIDToString(), http.StatusNotFound)
+		}
+		if resp.StatusCode == http.StatusOK {
+			respReplica = append(respReplica, replica)
+		}
+
+	}
+
 	//get filetoken
 	fileToken := ids.FileToken64(HyDFSfileName)
 
@@ -101,7 +150,7 @@ func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 	lsResp := LsResponse{
 		HyDFSFileName: HyDFSfileName,
 		FileToken:     fileToken,
-		Replicas:      replicas,
+		Replicas:      respReplica,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(lsResp)
