@@ -13,6 +13,7 @@ import (
 	"hydfs-g33/hydfs/storage"
 	ids "hydfs-g33/hydfs/utils"
 	nodeid "hydfs-g33/membership/node"
+	generic_utils "hydfs-g33/utils"
 	"io"
 	"log"
 	"mime"
@@ -200,7 +201,7 @@ func (s *HTTPServer) handleListMemIDs(w http.ResponseWriter, r *http.Request) {
 	nodes := currentRing.Nodes()
 	// Sort nodes by NodeID string
 	sort.Slice(nodes, func(i, j int) bool {
-		return nodes[i].NodeID.NodeIDToString() < nodes[j].NodeID.NodeIDToString()
+		return generic_utils.ResolveDNSFromIP(nodes[i].NodeID.NodeIDToString()) < generic_utils.ResolveDNSFromIP(nodes[j].NodeID.NodeIDToString())
 	})
 
 	response := ListMemIDsResponse{
