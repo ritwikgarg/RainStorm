@@ -32,8 +32,8 @@ func newClient(cfg config.Config) *client {
 
 // ---------- helpers ----------
 
-//create a map from "01" to "fa25-cs425-3301.cs.illinois.edu" and so on so forth
-vmAddressMap := map[string]string{
+// create a map from "01" to "fa25-cs425-3301.cs.illinois.edu" and so on so forth
+var vmAddressMap = map[string]string{
 	"01": "fa25-cs425-3301.cs.illinois.edu",
 	"02": "fa25-cs425-3302.cs.illinois.edu",
 	"03": "fa25-cs425-3303.cs.illinois.edu",
@@ -43,7 +43,7 @@ vmAddressMap := map[string]string{
 	"07": "fa25-cs425-3307.cs.illinois.edu",
 	"08": "fa25-cs425-3308.cs.illinois.edu",
 	"09": "fa25-cs425-3309.cs.illinois.edu",
-	"10": "fa25-cs425-3310.cs.illinois.edu"
+	"10": "fa25-cs425-3310.cs.illinois.edu",
 }
 
 func mustURLEncode(s string) string {
@@ -592,6 +592,22 @@ list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted
 			if err := cli.cmdListMemIDs(); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
+
+		case "getfromreplica":
+			// getfromreplica <VMAddress> <HyDFSfilename> <localfilename>
+			if len(args) != 4 {
+				fmt.Println("usage: getfromreplica <VMAddress> <HyDFSfilename> <localfilename>")
+				continue
+			}
+			// Override the HydfsHTTP temporarily
+			originalHydfsHTTP := cli.cfg.HydfsHTTP
+			cli.cfg.
+				cli.cfg.HydfsHTTP = fmt.Sprintf("http://%s:8080", vmAddressMap[args[1]])
+			if err := cli.cmdGet(args[2], args[3], "quorum"); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+			// Restore the original HydfsHTTP
+			cli.cfg.HydfsHTTP = originalHydfsHTTP
 
 		case "exit", "quit":
 			return
