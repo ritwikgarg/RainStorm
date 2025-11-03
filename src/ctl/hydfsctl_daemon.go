@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hydfs-g33/config"
+	"hydfs-g33/hydfs/routing"
 	"hydfs-g33/hydfs/storage"
 	generic_utils "hydfs-g33/utils"
 	"io"
@@ -18,14 +19,16 @@ import (
 )
 
 type client struct {
-	http *http.Client
-	cfg  config.Config
+	http   *http.Client
+	cfg    config.Config
+	router *routing.Router
 }
 
 func newClient(cfg config.Config) *client {
 	return &client{
-		http: &http.Client{},
-		cfg:  cfg,
+		http:   &http.Client{},
+		cfg:    cfg,
+		router: nil, // will be initialized when needed
 	}
 }
 
@@ -151,7 +154,7 @@ func (c *client) cmdCreate(localFileName, hydfsName, consistencyLevel string) er
 }
 
 // append <localfilename> <HyDFSfilename> <consistencyLevel(one|quorum|all)>
-// POST /v1/append?file_name=...&min_replies=...
+// POST /v1/user/append?file_name=...&min_replies=...
 // body: local file bytes (streamed)
 func (c *client) cmdAppend(localFileName, hydfsName, consistencyLevel string) error {
 	// 1) open local file from configured LocalFileDir
@@ -224,7 +227,7 @@ func (c *client) cmdAppend(localFileName, hydfsName, consistencyLevel string) er
 }
 
 // get <HyDFSfilename> <localfilename> [consistency(one|quorum|all)]
-// GET /v1/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...
+// GET /v1/user/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...
 func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error {
 	// 1) derive min_replies from consistency level
 	level := strings.TrimSpace(strings.ToLower(consistencyLevel))
@@ -293,6 +296,50 @@ func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error
 		for _, e := range out.ManifestErrors {
 			fmt.Printf("    - %s\n", e)
 		}
+	}
+	return nil
+}
+
+// ls <HyDFSfilename>
+// GET /v1/files/ls?hydfs_file_name=...
+func (c *client) cmdLs(hydfsName string) error {
+	// build request URL
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/internal/files/ls?hydfs_file_name=%s",
+		base, mustURLEncode(hydfsName))
+
+	// issue GET
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// decode server response
+	type replicaInfo struct {
+		Addr   string `json:"addr"`
+		FileID string `json:"file_id"`
+	}
+	var out struct {
+		HyDFSFileName string        `json:"hydfs_file_name"`
+		FileToken     string        `json:"file_token"`
+		Replicas      []replicaInfo `json:"replicas"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	// print a tidy summary
+	fmt.Printf("ls %q\n", hydfsName)
+	fmt.Printf("file_id=%s\n", out.FileToken)
+	fmt.Println("replicas:")
+	for i, r := range out.Replicas {
+		fmt.Printf("  [%d] %-20s file_id=%s\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.FileID)
 	}
 	return nil
 }
@@ -372,6 +419,7 @@ Commands:
   create <localfilename> <HyDFSfilename>   - upload and create atomically
   append <localfilename> <HyDFSfilename>   - upload and append
   get <HyDFSfilename> <localfilename>      - download to local path
+  ls <HyDFSfilename>                     - list file replicas and file ID
   exit | quit
 `)
 
@@ -414,6 +462,17 @@ Commands:
 				level = args[3]
 			}
 			if err := cli.cmdGet(args[1], args[2], level); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "ls":
+			//ls HyDFSfilename List all machine (VM) addresses (along with the VMs’ IDs on the ring) where this file is currently being stored. Also prints the fileID of HyDFSfilename.
+			// ls <HyDFSfilename>
+			if len(args) != 2 {
+				fmt.Println("usage: ls <HyDFSfilename>")
+				continue
+			}
+			if err := cli.cmdLs(args[1]); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 

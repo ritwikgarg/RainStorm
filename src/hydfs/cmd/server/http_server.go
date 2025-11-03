@@ -54,6 +54,10 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET  /v1/replica/files/content", s.handleReplicaGet)
 	mux.HandleFunc("GET  /v1/replica/files/manifest", s.handleReplicaManifest)
 
+	// --- Internal (admin) endpoints ---
+	//write to handle cmdLs response from ctl getting called by ctl
+	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
+
 	// --- Health ---
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -62,6 +66,42 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 }
 
 func (s *HTTPServer) Register(mux *http.ServeMux) { s.routes(mux) }
+
+// ----------------------------------------------------------
+// ------------------ USER HANDLERS ---------------------
+// ----------------------------------------------------------
+
+func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	HyDFSfileName := q.Get("hydfs_file_name")
+
+	fmt.Println("\n\n Handle LS called with HyDFSfileName:", HyDFSfileName)
+
+	if HyDFSfileName == "" {
+		http.Error(w, "hydfs_file_name required", http.StatusBadRequest)
+	}
+
+	//call replicaSet from router to get the nodes information
+	replicas := s.Router.ReplicaSet(HyDFSfileName)
+	if len(replicas) == 0 {
+		http.Error(w, "no replicas available", http.StatusServiceUnavailable)
+	}
+
+	//get filetoken
+	fileToken := ids.FileToken64(HyDFSfileName)
+
+	//put both fileTokrn and replicas into a struct to send as response
+	type LsResponse struct {
+		FileToken uint64      `json:"file_token"`
+		Replicas  []ring.Node `json:"replicas"`
+	}
+	lsResp := LsResponse{
+		FileToken: fileToken,
+		Replicas:  replicas,
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(lsResp)
+}
 
 // ---------- helpers -----------
 
