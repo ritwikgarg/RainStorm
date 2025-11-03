@@ -37,7 +37,6 @@ func NewManager(ctx context.Context, st *store.Store, rf int) *Manager {
 }
 
 // SetMover provides the HTTP mover so this node will actually push/GC on ring changes.
-// TODO: might not be needed
 func (m *Manager) SetMover(hm *HTTPMover) {
 	m.mu.Lock()
 	m.mover = hm

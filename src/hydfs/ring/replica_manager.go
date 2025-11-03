@@ -201,8 +201,8 @@ func (rm *ReplicaManager) localPlanLeave(lp *LocalPlan, self Node, oldRing, newR
 
 // FileMeta represents a file owned/stored by this node (by token).
 type FileMeta struct {
-	Name  string
-	Token uint64
+	Name  string `json:"hydfs_file_name"`
+	Token uint64 `json:"file_token"`
 }
 
 // FileEnumerator is the minimal surface the mover needs from your storage layer.

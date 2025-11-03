@@ -298,8 +298,8 @@ func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error
 	return nil
 }
 
-// ls <HyDFSfilename>
-// GET /v1/files/ls?hydfs_file_name=...
+// liststore <HyDFSfilename>
+// GET /v1/internal/files/ls?hydfs_file_name=...
 func (c *client) cmdLs(hydfsName string) error {
 	// build request URL
 	base := ensureHTTPBase(c.cfg.HydfsHTTP)
@@ -334,6 +334,44 @@ func (c *client) cmdLs(hydfsName string) error {
 	fmt.Println("replicas:")
 	for i, r := range out.Replicas {
 		fmt.Printf("  [%d] %-20s ring_id=%d\n", i, generic_utils.ResolveDNSFromIP(r.NodeID.NodeIDToString()), r.Token)
+	}
+	return nil
+}
+
+// liststore
+// GET /v1/internal/files/liststore
+func (c *client) cmdListStore() error {
+	// build request URL
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/internal/files/liststore",
+		base)
+
+	// issue GET
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// decode server response
+	var out struct {
+		Files         []ring.FileMeta `json:"files"`
+		SelfNodeToken uint64          `json:"self_node_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	// print a tidy summary
+	fmt.Println("stored on this node (token =", out.SelfNodeToken, ")")
+	for _, f := range out.Files {
+		fmt.Printf("ls %q\n", f.Name)
+		fmt.Printf("file_id=%d\n", f.Token)
 	}
 	return nil
 }
@@ -467,6 +505,17 @@ Commands:
 				continue
 			}
 			if err := cli.cmdLs(args[1]); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "liststore":
+			//ls HyDFSfilename List all machine (VM) addresses (along with the VMs’ IDs on the ring) where this file is currently being stored. Also prints the fileID of HyDFSfilename.
+			// ls <HyDFSfilename>
+			if len(args) != 1 {
+				fmt.Println("usage: liststore")
+				continue
+			}
+			if err := cli.cmdListStore(); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 

@@ -40,6 +40,7 @@ type HTTPServer struct {
 	HTTP          *http.Client // reuse for fan-out; set in daemon
 	SelfClientSeq *uint64      // client sequence number for all requests from this node (monotonically increasing)
 	Config        config.Config
+	FileIndex     ring.FileEnumerator
 }
 
 func (s *HTTPServer) routes(mux *http.ServeMux) {
@@ -57,6 +58,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	// --- Internal (admin) endpoints ---
 	//write to handle cmdLs response from ctl getting called by ctl
 	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
+	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
 
 	// --- Health ---
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +70,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 func (s *HTTPServer) Register(mux *http.ServeMux) { s.routes(mux) }
 
 // ----------------------------------------------------------
-// ------------------ USER HANDLERS ---------------------
+// ------------------ INTERNAL HANDLERS ---------------------
 // ----------------------------------------------------------
 
 func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +105,31 @@ func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(lsResp)
+}
+
+func (s *HTTPServer) handleListStore(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("\n\n Handle LISTSTORE called at node:", s.SelfNodeID.NodeIDToString())
+	tokenRange := ring.TokenRange{Start: 0, End: ^uint64(0)}
+	files, err := s.FileIndex.List(tokenRange)
+	selfNodeToken := ids.NodeToken64(s.SelfNodeID)
+
+	if err != nil {
+		http.Error(w, "liststore: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	type ListStoreResponse struct {
+		Files         []ring.FileMeta `json:"files"`
+		SelfNodeToken uint64          `json:"self_node_token"`
+	}
+
+	response := ListStoreResponse{
+		Files:         files,
+		SelfNodeToken: selfNodeToken,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 // ---------- helpers -----------
