@@ -383,6 +383,46 @@ func (c *client) cmdListStore() error {
 	return nil
 }
 
+// list_mem_ids
+// GET /v1/internal/membership/list_mem_ids
+func (c *client) cmdListMemIDs() error {
+	// build request URL
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/internal/membership/list_mem_ids",
+		base)
+
+	// issue GET
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// decode server response
+	var out struct {
+		Nodes []ring.Node `json:"nodes"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	// print a tidy summary
+	fmt.Println("Ring Members (sorted by Node IDs):")
+	if len(out.Nodes) == 0 {
+		fmt.Println("  (no members found)")
+	}
+	for i, m := range out.Nodes {
+		fmt.Printf("  [%d] Node ID: %-20s, IP Address: %s, Token: %d\n", i, generic_utils.ResolveDNSFromIP(m.NodeID.NodeIDToString()), m.NodeID.NodeIDToString(), m.Token)
+	}
+	return nil
+}
+
 // ---------- REPL ----------
 
 func splitArgs(line string) []string {
@@ -460,6 +500,7 @@ Commands:
   get <HyDFSfilename> <localfilename>      - download to local path
   ls <HyDFSfilename>                       - list file replicas and file ID
   liststore							 	   - list all files stored on this node
+  list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
   exit | quit
 `)
 
@@ -524,6 +565,16 @@ Commands:
 				continue
 			}
 			if err := cli.cmdListStore(); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "list_mem_ids":
+			// list_mem_ids: List all ring node IDs along with their tokens (sorted by node IDs)
+			if len(args) != 1 {
+				fmt.Println("usage: list_mem_ids")
+				continue
+			}
+			if err := cli.cmdListMemIDs(); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 

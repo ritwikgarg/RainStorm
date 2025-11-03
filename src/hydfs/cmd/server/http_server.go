@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -40,6 +41,7 @@ type HTTPServer struct {
 	HTTP          *http.Client // reuse for fan-out; set in daemon
 	SelfClientSeq *uint64      // client sequence number for all requests from this node (monotonically increasing)
 	Config        config.Config
+	RingManager   *ring.Manager
 	FileIndex     ring.FileEnumerator
 }
 
@@ -60,6 +62,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/files/fileexists", s.handleFileExists)
 	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
 	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
+	mux.HandleFunc("GET /v1/internal/membership/list_mem_ids", s.handleListMemIDs)
 
 	// --- Health ---
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -175,6 +178,33 @@ func (s *HTTPServer) handleListStore(w http.ResponseWriter, r *http.Request) {
 	response := ListStoreResponse{
 		Files:         files,
 		SelfNodeToken: selfNodeToken,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (s *HTTPServer) handleListMemIDs(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("\n\n Handle LIST_MEM_IDS called at node:", s.SelfNodeID.NodeIDToString())
+
+	currentRing := s.RingManager.Ring()
+	if currentRing == nil {
+		http.Error(w, "no ring available", http.StatusServiceUnavailable)
+		return
+	}
+
+	type ListMemIDsResponse struct {
+		Nodes []ring.Node `json:"nodes"`
+	}
+
+	nodes := currentRing.Nodes()
+	// Sort nodes by NodeID string
+	sort.Slice(nodes, func(i, j int) bool {
+		return nodes[i].NodeID.NodeIDToString() < nodes[j].NodeID.NodeIDToString()
+	})
+
+	response := ListMemIDsResponse{
+		Nodes: nodes,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

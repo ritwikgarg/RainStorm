@@ -36,6 +36,13 @@ func (r *Ring) Len() int {
 	return len(r.nodes)
 }
 
+// Nodes returns a copy of all nodes in the ring.
+func (r *Ring) Nodes() []Node {
+	out := make([]Node, len(r.nodes))
+	copy(out, r.nodes)
+	return out
+}
+
 // Successors returns the first k successors after token (wraps around).
 func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 	n := len(r.nodes)
