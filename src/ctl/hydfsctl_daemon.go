@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hydfs-g33/config"
-	"hydfs-g33/hydfs/routing"
 	"hydfs-g33/hydfs/storage"
 	generic_utils "hydfs-g33/utils"
 	"io"
@@ -19,16 +18,14 @@ import (
 )
 
 type client struct {
-	http   *http.Client
-	cfg    config.Config
-	router *routing.Router
+	http *http.Client
+	cfg  config.Config
 }
 
 func newClient(cfg config.Config) *client {
 	return &client{
-		http:   &http.Client{},
-		cfg:    cfg,
-		router: nil, // will be initialized when needed
+		http: &http.Client{},
+		cfg:  cfg,
 	}
 }
 
