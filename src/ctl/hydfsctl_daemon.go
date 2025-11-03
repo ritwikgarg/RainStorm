@@ -319,10 +319,6 @@ func (c *client) cmdLs(hydfsName string) error {
 	}
 
 	// decode server response
-	//type replicaInfo struct {
-	//	NodeID string `json:"node_id"`
-	//	Token  string `json:"token"`
-	//}
 	var out struct {
 		HyDFSFileName string      `json:"hydfs_file_name"`
 		FileToken     uint64      `json:"file_token"`
@@ -334,10 +330,10 @@ func (c *client) cmdLs(hydfsName string) error {
 
 	// print a tidy summary
 	fmt.Printf("ls %q\n", out.HyDFSFileName)
-	fmt.Printf("file_id=%s\n", out.FileToken)
+	fmt.Printf("file_id=%d\n", out.FileToken)
 	fmt.Println("replicas:")
 	for i, r := range out.Replicas {
-		fmt.Printf("  [%d] %-20s file_id=%s\n", i, generic_utils.ResolveDNSFromIP(r.NodeID.NodeIDToString()), r.Token)
+		fmt.Printf("  [%d] %-20s ring_id=%d\n", i, generic_utils.ResolveDNSFromIP(r.NodeID.NodeIDToString()), r.Token)
 	}
 	return nil
 }
