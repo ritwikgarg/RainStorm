@@ -86,8 +86,8 @@ func Defaults() Config {
 		// ------------- Membership configuration -------------
 		// propagated
 		Version: 1,
-		Mode:    ModePingAck,
-		//Mode:      ModeGossip,
+		//Mode:    ModePingAck,
+		Mode:      ModeGossip,
 		PingEvery: 200 * time.Millisecond,
 		//AckTimeout:   250 * time.Millisecond,
 		PingFanout:   1,
