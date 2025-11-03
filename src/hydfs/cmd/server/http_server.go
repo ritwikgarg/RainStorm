@@ -90,14 +90,16 @@ func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 	//get filetoken
 	fileToken := ids.FileToken64(HyDFSfileName)
 
-	//put both fileTokrn and replicas into a struct to send as response
+	//put both fileToken and replicas into a struct to send as response
 	type LsResponse struct {
-		FileToken uint64      `json:"file_token"`
-		Replicas  []ring.Node `json:"replicas"`
+		HyDFSFileName string      `json:"hydfs_file_name"`
+		FileToken     uint64      `json:"file_token"`
+		Replicas      []ring.Node `json:"replicas"`
 	}
 	lsResp := LsResponse{
-		FileToken: fileToken,
-		Replicas:  replicas,
+		HyDFSFileName: HyDFSfileName,
+		FileToken:     fileToken,
+		Replicas:      replicas,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(lsResp)

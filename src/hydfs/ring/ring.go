@@ -9,8 +9,8 @@ import (
 
 // Node represents a live node on the ring.
 type Node struct {
-	NodeID nodeid.NodeID
-	Token  uint64
+	NodeID nodeid.NodeID `json:"node_id"`
+	Token  uint64        `json:"token"`
 }
 
 // Ring holds a sorted list of nodes (by token).
