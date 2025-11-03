@@ -132,9 +132,9 @@ func (s *HTTPServer) handleLs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "replica fileexists: "+err.Error(), http.StatusInternalServerError)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			http.Error(w, "file does not exist on replica: "+replica.NodeID.NodeIDToString(), http.StatusNotFound)
-		}
+		//if resp.StatusCode != http.StatusOK {
+		//	http.Error(w, "file does not exist on replica: "+replica.NodeID.NodeIDToString(), http.StatusNotFound)
+		//}
 		if resp.StatusCode == http.StatusOK {
 			respReplica = append(respReplica, replica)
 		}
