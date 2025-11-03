@@ -3,6 +3,7 @@ package ring
 import (
 	"fmt"
 	nodeid "hydfs-g33/membership/node"
+	generic_utils "hydfs-g33/utils"
 	"sort"
 )
 
@@ -43,7 +44,7 @@ func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 		return nil
 	}
 	i := sort.Search(n, func(i int) bool { return r.nodes[i].Token >= token })
-	fmt.Println("Primary replica found at:", i)
+	fmt.Println("Primary replica found at:", r.nodes[i], "->", generic_utils.ResolveDNSFromIP(r.nodes[i].NodeID.NodeIDToString()))
 
 	// Check if number of nodes is less than ReplicationFactor
 	if n < ReplicationFactor {
@@ -54,6 +55,8 @@ func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 	for j := 0; j < ReplicationFactor; j++ {
 		out = append(out, r.nodes[(i+j)%n])
 	}
+	fmt.Println("Secondary replica found at:", out[1], "->", generic_utils.ResolveDNSFromIP(out[1].NodeID.NodeIDToString()))
+	fmt.Println("Tertiary replica found at:", out[2], "->", generic_utils.ResolveDNSFromIP(out[2].NodeID.NodeIDToString()))
 	fmt.Println("Successors returned:", out)
 	return out
 }
