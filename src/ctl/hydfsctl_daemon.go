@@ -32,6 +32,20 @@ func newClient(cfg config.Config) *client {
 
 // ---------- helpers ----------
 
+//create a map from "01" to "fa25-cs425-3301.cs.illinois.edu" and so on so forth
+vmAddressMap := map[string]string{
+	"01": "fa25-cs425-3301.cs.illinois.edu",
+	"02": "fa25-cs425-3302.cs.illinois.edu",
+	"03": "fa25-cs425-3303.cs.illinois.edu",
+	"04": "fa25-cs425-3304.cs.illinois.edu",
+	"05": "fa25-cs425-3305.cs.illinois.edu",
+	"06": "fa25-cs425-3306.cs.illinois.edu",
+	"07": "fa25-cs425-3307.cs.illinois.edu",
+	"08": "fa25-cs425-3308.cs.illinois.edu",
+	"09": "fa25-cs425-3309.cs.illinois.edu",
+	"10": "fa25-cs425-3310.cs.illinois.edu"
+}
+
 func mustURLEncode(s string) string {
 	return url.QueryEscape(s)
 }
@@ -500,7 +514,8 @@ Commands:
   get <HyDFSfilename> <localfilename>      - download to local path
   ls <HyDFSfilename>                       - list file replicas and file ID
   liststore							 	   - list all files stored on this node
-  list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
+  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> - download from specific replica
+list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
   exit | quit
 `)
 
