@@ -34,7 +34,7 @@ type HyDFSDaemon struct {
 // and constructs a router (RF=3 by default).
 func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*HyDFSDaemon, error) {
 
-	paths, err := storage.NewFSPaths(cfg.HydfsFileDir, cfg.LocalFileDir)
+	paths, err := storage.NewFSPaths(cfg.HydfsFileDir, cfg.LocalFileDir, cfg.DatasetDir)
 	if err != nil {
 		log.Fatalf("paths: %v", err)
 	}
