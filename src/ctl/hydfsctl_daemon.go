@@ -368,10 +368,12 @@ func (c *client) cmdListStore() error {
 	}
 
 	// print a tidy summary
-	fmt.Println("stored on this node (token =", out.SelfNodeToken, ")")
+	fmt.Println("Files stored on this node (token =", out.SelfNodeToken, ")")
+	if len(out.Files) == 0 {
+		fmt.Println("  (no files stored)")
+	}
 	for _, f := range out.Files {
-		fmt.Printf("ls %q\n", f.Name)
-		fmt.Printf("file_id=%d\n", f.Token)
+		fmt.Printf("|- file name: %q, file_id: %d\n", f.Name, f.Token)
 	}
 	return nil
 }
@@ -432,7 +434,7 @@ func main() {
 	fmt.Println("connected to", cli.cfg.HydfsHTTP)
 
 	for {
-		fmt.Print("hydfs> ")
+		fmt.Print("\n\nhydfs> ")
 		if !in.Scan() {
 			break
 		}
@@ -451,7 +453,8 @@ Commands:
   create <localfilename> <HyDFSfilename>   - upload and create atomically
   append <localfilename> <HyDFSfilename>   - upload and append
   get <HyDFSfilename> <localfilename>      - download to local path
-  ls <HyDFSfilename>                     - list file replicas and file ID
+  ls <HyDFSfilename>                       - list file replicas and file ID
+  liststore							 	   - list all files stored on this node
   exit | quit
 `)
 
