@@ -437,6 +437,42 @@ func (c *client) cmdListMemIDs() error {
 	return nil
 }
 
+// getfromreplica <VMAddress> <HyDFSfilename> <localfilename>
+// GET /v1/internal/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...
+func (c *client) cmdGetFromReplica(vmAddress, hydfsName, localFileName string) error {
+	// build request URL
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+
+	u := fmt.Sprintf("%s/v1/internal/files/getfromreplica?vm_address%s&hydfs_file_name=%s&local_file_name=%s",
+		base, mustURLEncode(vmAddress), mustURLEncode(hydfsName), mustURLEncode(localFileName))
+
+	// issue GET
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+	// decode server response
+	var out struct {
+		HyDFSFileName string `json:"hydfs_file_name"`
+		LocalFileName string `json:"local_file_name"`
+		BytesWritten  int64  `json:"bytes_written"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	// print a tidy summary
+	fmt.Printf("getfromreplica %q from %q -> %q\n", hydfsName, vmAddress, localFileName)
+	fmt.Printf("  bytes=%d\n", out.BytesWritten)
+
+	return nil
+}
+
 // ---------- REPL ----------
 
 func splitArgs(line string) []string {
@@ -514,8 +550,8 @@ Commands:
   get <HyDFSfilename> <localfilename>      - download to local path
   ls <HyDFSfilename>                       - list file replicas and file ID
   liststore							 	   - list all files stored on this node
+  list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
   getfromreplica <VMAddress> <HyDFSfilename> <localfilename> - download from specific replica
-list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
   exit | quit
 `)
 
@@ -599,15 +635,20 @@ list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted
 				fmt.Println("usage: getfromreplica <VMAddress> <HyDFSfilename> <localfilename>")
 				continue
 			}
-			// Override the HydfsHTTP temporarily
-			originalHydfsHTTP := cli.cfg.HydfsHTTP
-			cli.cfg.
-				cli.cfg.HydfsHTTP = fmt.Sprintf("http://%s:8080", vmAddressMap[args[1]])
-			if err := cli.cmdGet(args[2], args[3], "quorum"); err != nil {
+			vmAddr := vmAddressMap[args[1]]
+			if vmAddr == "" {
+				fmt.Println("unknown VM address alias. valid aliases are:")
+				for alias := range vmAddressMap {
+					fmt.Println(" ", alias)
+				}
+				continue
+			}
+
+			//vmAddr = vmAddr + cli.cfg.HydfsHTTP
+			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
+			if err := cli.cmdGetFromReplica(vmAddr, args[2], args[3]); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
-			// Restore the original HydfsHTTP
-			cli.cfg.HydfsHTTP = originalHydfsHTTP
 
 		case "exit", "quit":
 			return

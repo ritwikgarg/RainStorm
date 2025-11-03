@@ -64,6 +64,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
 	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
 	mux.HandleFunc("GET /v1/internal/membership/list_mem_ids", s.handleListMemIDs)
+	mux.HandleFunc("GET /v1/internal/files/getfromreplica", s.handleGetFromReplica)
 
 	// --- Health ---
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +209,89 @@ func (s *HTTPServer) handleListMemIDs(w http.ResponseWriter, r *http.Request) {
 		Nodes: nodes,
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	vmAddress := q.Get("vm_address")
+	HyDFSfileName := q.Get("hydfs_file_name")
+	LocalFileName := q.Get("local_file_name")
+
+	fmt.Println("\n\n Handle GetFromReplica called with HyDFSfileName:", HyDFSfileName)
+	if vmAddress == "" || HyDFSfileName == "" || LocalFileName == "" {
+		http.Error(w, "missing query params: vmAddress, hydfs_file_name, local_file_name required", http.StatusBadRequest)
+	}
+
+	var (
+		bytesWritten int64
+	)
+
+	//check if vm_address is self or some other replica
+	if vmAddress == strings.Split(s.SelfNodeID.EP.EndpointToString(), ":")[0] {
+		//self node, get file locally
+		var buf bytes.Buffer
+		gr, err := s.streamLocalGet(HyDFSfileName, &buf)
+		if err != nil {
+			http.Error(w, "get local: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := s.FileStore.CreateLocalFile(LocalFileName, bytes.NewReader(buf.Bytes())); err != nil {
+			http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		bytesWritten = gr.Bytes
+
+	} else {
+		//remote replica, fetch file from there
+		vmAddress = vmAddress + s.Config.HydfsHTTP
+
+		u := fmt.Sprintf("%s/v1/replica/files/content?hydfs_file_name=%s", vmAddress, url.QueryEscape(HyDFSfileName))
+		u = ensureHTTPBase(u)
+		fmt.Println("Fetching from chosen replica URL:", u)
+
+		req, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			http.Error(w, "new req: "+err.Error(), http.StatusInternalServerError)
+		}
+		resp, err := s.HTTP.Do(req)
+		if err != nil {
+			http.Error(w, "replica get: "+err.Error(), http.StatusInternalServerError)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			http.Error(w, "replica "+vmAddress+": "+strings.TrimSpace(string(b)), resp.StatusCode)
+			return
+		}
+
+		// stream to a buffer first so we can hand bytes to createLocalFile
+		var buf bytes.Buffer
+		n, meta, err := readReplicaMultipart(resp, &buf)
+		if err != nil {
+			http.Error(w, "multipart read: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		if err := s.FileStore.CreateLocalFile(LocalFileName, bytes.NewReader(buf.Bytes())); err != nil {
+			http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		bytesWritten = n
+		// if the replica included JSON meta, you could cross-check version if desired:
+		_ = meta // not strictly needed; we trust the quorum-selected manifest
+	}
+	// Respond with success and bytes written
+	type GetFromReplicaResponse struct {
+		HyDFSFileName string `json:"hydfs_file_name"`
+		LocalFileName string `json:"local_file_name"`
+		BytesWritten  int64  `json:"bytes_written"`
+	}
+	response := GetFromReplicaResponse{
+		HyDFSFileName: HyDFSfileName,
+		LocalFileName: LocalFileName,
+		BytesWritten:  bytesWritten,
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(response)
 }
