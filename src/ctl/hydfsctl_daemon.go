@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hydfs-g33/config"
+	"hydfs-g33/hydfs/ring"
 	"hydfs-g33/hydfs/storage"
 	generic_utils "hydfs-g33/utils"
 	"io"
@@ -318,14 +319,14 @@ func (c *client) cmdLs(hydfsName string) error {
 	}
 
 	// decode server response
-	type replicaInfo struct {
-		NodeID string `json:"node_id"`
-		Token  string `json:"token"`
-	}
+	//type replicaInfo struct {
+	//	NodeID string `json:"node_id"`
+	//	Token  string `json:"token"`
+	//}
 	var out struct {
-		HyDFSFileName string        `json:"hydfs_file_name"`
-		FileToken     string        `json:"file_token"`
-		Replicas      []replicaInfo `json:"replicas"`
+		HyDFSFileName string      `json:"hydfs_file_name"`
+		FileToken     uint64      `json:"file_token"`
+		Replicas      []ring.Node `json:"replicas"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return fmt.Errorf("decode response: %w", err)
@@ -336,7 +337,7 @@ func (c *client) cmdLs(hydfsName string) error {
 	fmt.Printf("file_id=%s\n", out.FileToken)
 	fmt.Println("replicas:")
 	for i, r := range out.Replicas {
-		fmt.Printf("  [%d] %-20s file_id=%s\n", i, generic_utils.ResolveDNSFromIP(r.NodeID), r.Token)
+		fmt.Printf("  [%d] %-20s file_id=%s\n", i, generic_utils.ResolveDNSFromIP(r.NodeID.NodeIDToString()), r.Token)
 	}
 	return nil
 }
