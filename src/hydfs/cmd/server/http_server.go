@@ -229,7 +229,10 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	)
 
 	//check if vm_address is self or some other replica
-	if vmAddress == strings.Split(s.SelfNodeID.EP.EndpointToString(), ":")[0] {
+	selfCname := generic_utils.ResolveDNSFromIP(s.SelfNodeID.NodeIDToString())
+	fmt.Printf("Self node CNAME: %s\n", selfCname)
+
+	if vmAddress == selfCname {
 		//self node, get file locally
 		var buf bytes.Buffer
 		gr, err := s.streamLocalGet(HyDFSfileName, &buf)
@@ -246,6 +249,7 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	} else {
 		//remote replica, fetch file from there
 		vmAddress = vmAddress + s.Config.HydfsHTTP
+		fmt.Printf("Fetching from remote getfromreplica at address: %s\n", vmAddress)
 
 		u := fmt.Sprintf("%s/v1/replica/files/content?hydfs_file_name=%s", vmAddress, url.QueryEscape(HyDFSfileName))
 		u = ensureHTTPBase(u)
