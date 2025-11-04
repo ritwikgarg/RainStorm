@@ -414,10 +414,40 @@ func (s *HTTPServer) handleMultiAppend(w http.ResponseWriter, r *http.Request) {
 			}
 			defer resp.Body.Close()
 
+			body, _ := io.ReadAll(resp.Body)
+
 			if resp.StatusCode != http.StatusOK {
 				b, _ := io.ReadAll(resp.Body)
 				mu.Lock()
 				errors[idx] = fmt.Sprintf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+				mu.Unlock()
+				return
+			}
+
+			// parse user-append JSON to ensure quorum was actually met
+			var ua struct {
+				Quorum   int `json:"quorum"`
+				Received []struct {
+					Status int    `json:"status"`
+					Err    string `json:"err,omitempty"`
+				} `json:"received"`
+			}
+			if err := json.Unmarshal(body, &ua); err != nil {
+				mu.Lock()
+				errors[idx] = "decode user-append: " + err.Error()
+				mu.Unlock()
+				return
+			}
+
+			ok := 0
+			for _, rcv := range ua.Received {
+				if rcv.Status == http.StatusOK {
+					ok++
+				}
+			}
+			if ok < ua.Quorum {
+				mu.Lock()
+				errors[idx] = fmt.Sprintf("append quorum not met: ok=%d quorum=%d", ok, ua.Quorum)
 				mu.Unlock()
 				return
 			}
@@ -948,21 +978,47 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	// collect until quorum reached
-	results := make([]reply, 0, minReplies)
-	for i := 0; i < minReplies; i++ {
-		results = append(results, <-ch)
+	// NEW: collect ALL replies; decide success by count of 200 OK
+	received := make([]reply, 0, len(replicas))
+	okCount := 0
+	for i := 0; i < len(replicas); i++ {
+		r := <-ch
+		received = append(received, r)
+		if r.Status == http.StatusOK {
+			okCount++
+		}
 	}
 
-	// respond immediately; inflight goroutines will finish on their own
+	success := okCount >= minReplies
+
+	// Return non-200 if quorum not met; include details
+	if !success {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Quorum   int     `json:"quorum"`
 		Received []reply `json:"received"`
 	}{
 		Quorum:   minReplies,
-		Received: results,
+		Received: received,
 	})
+
+	// // collect until quorum reached
+	// results := make([]reply, 0, minReplies)
+	// for i := 0; i < minReplies; i++ {
+	// 	results = append(results, <-ch)
+	// }
+
+	// // respond immediately; inflight goroutines will finish on their own
+	// w.Header().Set("Content-Type", "application/json")
+	// _ = json.NewEncoder(w).Encode(struct {
+	// 	Quorum   int     `json:"quorum"`
+	// 	Received []reply `json:"received"`
+	// }{
+	// 	Quorum:   minReplies,
+	// 	Received: results,
+	// })
 }
 
 // GET /v1/user/files/content?file_name=...&local_file_name=...&min_replies=N
