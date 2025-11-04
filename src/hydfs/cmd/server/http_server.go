@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"hydfs-g33/config"
-	"hydfs-g33/hydfs/logging"
 	"hydfs-g33/hydfs/ring"
 	"hydfs-g33/hydfs/routing"
 	"hydfs-g33/hydfs/storage"
@@ -37,7 +36,6 @@ import (
 
 type HTTPServer struct {
 	FileStore     *storage.FileStore
-	Log           *logging.Logger
 	SelfNodeID    nodeid.NodeID // e.g. "http://10.0.0.5:8080"
 	Router        *routing.Router
 	HTTP          *http.Client // reuse for fan-out; set in daemon
@@ -752,7 +750,7 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 
 			// Remote replica call
 			u := fmt.Sprintf("%s/v1/replica/create_with_data?hydfs_file_name=%s&client_id=%s&seq=%d&ts_ns=%d",
-				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), s.SelfClientSeq, timestamp.UnixNano())
+				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), *s.SelfClientSeq, timestamp.UnixNano())
 			u = ensureHTTPBase(u)
 			fmt.Println("Replica create URL:", u)
 
@@ -909,7 +907,7 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 
 			// Remote replica call
 			u := fmt.Sprintf("%s/v1/replica/append?hydfs_file_name=%s&client_id=%s&seq=%d&ts_ns=%d",
-				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), s.SelfClientSeq, timestamp.UnixNano())
+				replicaEndpoint, url.QueryEscape(HyDFSFileName), url.QueryEscape(clientID), *s.SelfClientSeq, timestamp.UnixNano())
 			u = ensureHTTPBase(u)
 			fmt.Println("Replica append URL:", u)
 
@@ -1351,5 +1349,5 @@ func (s *HTTPServer) handleReplicaGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.Log.Done("replica_get_multipart", fileName, res.Version, res.Bytes)
+	fmt.Printf("replica_get_multipart successful: %s (version: %d, bytes: %d)\n", fileName, res.Version, res.Bytes)
 }
