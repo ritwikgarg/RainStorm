@@ -652,9 +652,9 @@ Commands:
   get <HyDFSfilename> <localfilename>      				- download to local path
   merge <HyDFSfilename>                   				- merge file replicas
   ls <HyDFSfilename>                       				- list file replicas and file ID
-  liststore                                                 - list all files stored on this node
-  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 				- download from specific replica
-  list_mem_ids 						 	  				- list all ring node IDs along with their tokens (sorted by node IDs)
+  liststore                                                 			- list all files stored on this node
+  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 	- download from specific replica
+  list_mem_ids 						 - list all ring node IDs along with their tokens (sorted by node IDs)
   multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ... - append multiple local files to a HyDFS file
   exit | quit
 `)
