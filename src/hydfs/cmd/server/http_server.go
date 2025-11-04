@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -65,6 +66,7 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
 	mux.HandleFunc("GET /v1/internal/membership/list_mem_ids", s.handleListMemIDs)
 	mux.HandleFunc("GET /v1/internal/files/getfromreplica", s.handleGetFromReplica)
+	mux.HandleFunc("POST /v1/internal/multiappend", s.handleMultiAppend)
 
 	// --- Health ---
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +304,169 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	_ = json.NewEncoder(w).Encode(response)
 }
 
+type MultiAppendPair struct {
+	NodeID    string `json:"node_id"`
+	LocalFile string `json:"local_file"`
+}
+
+type MultiAppendReq struct {
+	HyDFSFileName string            `json:"hydfs_file_name"`
+	Pairs         []MultiAppendPair `json:"pairs"`
+}
+
+type MultiAppendResp struct {
+	HydfsFileName string            `json:"hydfs_file_name"`
+	Accepted      int               `json:"accepted"`
+	Errors        map[int]string    `json:"errors,omitempty"` // index -> error
+	Pairs         []MultiAppendPair `json:"pairs,omitempty"`  // echoed back if accepted
+}
+
+func (s *HTTPServer) handleMultiAppend(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("\n\n Handle MULTIAPPEND called at node:", s.SelfNodeID.NodeIDToString())
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// --- parse min_replies (query) ---
+	q := r.URL.Query()
+	minStr := q.Get("min_replies")
+	if minStr == "" {
+		http.Error(w, "missing query param: min_replies required", http.StatusBadRequest)
+		return
+	}
+	minReplies := 1
+	if n, err := strconv.Atoi(minStr); err == nil && n > 0 {
+		minReplies = n
+	}
+
+	// --- decode JSON body ---
+	var req MultiAppendReq
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// --- basic validation ---
+	if strings.TrimSpace(req.HyDFSFileName) == "" {
+		http.Error(w, "hydfs_file_name required", http.StatusBadRequest)
+		return
+	}
+	if len(req.Pairs) == 0 {
+		http.Error(w, "pairs must be non-empty", http.StatusBadRequest)
+		return
+	}
+	if len(req.Pairs) > 10 {
+		http.Error(w, "too many pairs: max 10", http.StatusBadRequest)
+		return
+	}
+
+	// --- fan out to each node concurrently ---
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		accepted int
+		errors   = make(map[int]string) // index -> error string
+	)
+	wg.Add(len(req.Pairs))
+
+	for idx, p := range req.Pairs {
+		idx, p := idx, p // capture loop vars
+		go func() {
+			defer wg.Done()
+
+			if strings.TrimSpace(p.LocalFile) == "" {
+				mu.Lock()
+				errors[idx] = "local_file is empty"
+				mu.Unlock()
+				return
+			}
+
+			// Server expects hostnames: validate/normalize by parsing to endpoint.
+			endpoint, err := nodeid.ParseStringToEndpoint(p.NodeID)
+			if err != nil {
+				mu.Lock()
+				errors[idx] = "invalid node_id (hostname expected): " + err.Error()
+				mu.Unlock()
+				return
+			}
+
+			nodeID := nodeid.NodeID{EP: endpoint}
+			replicaEndpoint, err := s.resolveReplicaEndpoint(nodeID)
+			if err != nil {
+				mu.Lock()
+				errors[idx] = "resolve replica endpoint: " + err.Error()
+				mu.Unlock()
+				return
+			}
+
+			// Build URL to that node’s user append endpoint.
+			u := fmt.Sprintf("%s/v1/user/append?hydfs_file_name=%s&local_file_name=%s&min_replies=%d",
+				replicaEndpoint,
+				url.QueryEscape(req.HyDFSFileName),
+				url.QueryEscape(p.LocalFile),
+				minReplies,
+			)
+			u = ensureHTTPBase(u)
+			fmt.Println("Multiappend → User append URL:", u)
+
+			// POST with empty body (handleUserAppend will read local_file_name on the remote FS)
+			httpReq, err := http.NewRequest(http.MethodPost, u, nil)
+			if err != nil {
+				mu.Lock()
+				errors[idx] = "new req: " + err.Error()
+				mu.Unlock()
+				return
+			}
+			httpReq.Header.Set("Content-Type", "application/octet-stream")
+
+			resp, err := s.HTTP.Do(httpReq)
+			if err != nil {
+				mu.Lock()
+				errors[idx] = err.Error()
+				mu.Unlock()
+				return
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				b, _ := io.ReadAll(resp.Body)
+				mu.Lock()
+				errors[idx] = fmt.Sprintf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+				mu.Unlock()
+				return
+			}
+
+			// Success for this pair
+			mu.Lock()
+			accepted++
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+
+	// --- respond with your typed MultiAppendResp ---
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(MultiAppendResp{
+		HydfsFileName: req.HyDFSFileName,
+		Accepted:      accepted,
+		Errors:        condErrors(errors),
+		Pairs:         req.Pairs, // echo original pairs (node_id + local_file)
+	})
+}
+
+// helper: omit empty "errors" in JSON (ensure nil not empty map)
+func condErrors(m map[int]string) map[int]string {
+	if len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
 // ---------- helpers -----------
 
 func (s *HTTPServer) saveBodyToTemp(r io.Reader) (path string, n int64, _ error) {
@@ -512,6 +677,14 @@ func (s *HTTPServer) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
 	return replicaEndpoint, nil
 }
 
+func fileReader(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
 // ---------- handlers ----------
 
 // POST /v1/user/create_with_data?hydfs_file_name=...&min_replies=N
@@ -652,11 +825,12 @@ func (s *HTTPServer) handleUserCreateWithData(w http.ResponseWriter, r *http.Req
 	})
 }
 
-// POST /v1/user/append?hydfs_file_name=...&min_replies=N
+// POST /v1/user/append?hydfs_file_name=...&local_file_name=...&min_replies=N
 func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	HyDFSFileName := q.Get("hydfs_file_name")
+	localFileName := q.Get("local_file_name")
 	minStr := q.Get("min_replies")
 
 	fmt.Println("\n\n Handle User APPEND called with HyDFSfileName:", HyDFSFileName, "minStr:", minStr)
@@ -666,12 +840,32 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Buffer body to temp once
-	tmp, _, err := s.saveBodyToTemp(r.Body)
-	if err != nil {
-		http.Error(w, "buffer: "+err.Error(), 500)
-		return
+	var tmp string
+	var err error
+	// If local file given then read from local file system instead of request body
+	if localFileName != "" {
+		// Read from local file system
+		localFilePath := filepath.Join(s.Config.LocalFileDir, localFileName)
+		rc, err := fileReader(localFilePath)
+		if err != nil {
+			http.Error(w, "open local file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer rc.Close()
+		tmp, _, err = s.saveBodyToTemp(rc)
+		if err != nil {
+			http.Error(w, "buffer local file: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		// Buffer body to temp once
+		tmp, _, err = s.saveBodyToTemp(r.Body)
+		if err != nil {
+			http.Error(w, "buffer: "+err.Error(), 500)
+			return
+		}
 	}
+
 	defer os.Remove(tmp)
 
 	// Compute replicas

@@ -2,9 +2,11 @@ package main // TODO: move this to the level of main.go
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"hydfs-g33/config"
+	"hydfs-g33/hydfs/cmd/server"
 	"hydfs-g33/hydfs/ring"
 	"hydfs-g33/hydfs/storage"
 	generic_utils "hydfs-g33/utils"
@@ -473,6 +475,101 @@ func (c *client) cmdGetFromReplica(vmAddress, hydfsName, localFileName string) e
 	return nil
 }
 
+// multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ...
+// POST /v1/internal/multiappend?min_replies=...
+// Body:
+//
+//	{
+//	  "hydfs_file_name": "foo.hydfs",
+//	  "pairs": [
+//	    {"node_id":"01","local_file":"a.txt"},
+//	    {"node_id":"03","local_file":"b.txt"}
+//	  ]
+//	}
+func (c *client) cmdMultiAppend(hydfsName string, NodeIDS []string, localFileNames []string) error {
+	// Validate counts.
+	if len(NodeIDS) == 0 {
+		return fmt.Errorf("no VM codes provided")
+	}
+	if len(NodeIDS) != len(localFileNames) {
+		return fmt.Errorf("mismatch: %d VM codes but %d local files", len(NodeIDS), len(localFileNames))
+	}
+	if len(NodeIDS) > 10 {
+		return fmt.Errorf("too many VMs: %d (max 10)", len(NodeIDS))
+	}
+	for _, code := range NodeIDS {
+		if _, ok := vmAddressMap[code]; !ok {
+			return fmt.Errorf("invalid VM code: %q (expected 01..10)", code)
+		}
+	}
+
+	// Build pairs (map codes -> hostnames).
+	pairs := make([]server.MultiAppendPair, len(NodeIDS))
+	for i := range NodeIDS {
+		pairs[i] = server.MultiAppendPair{
+			NodeID:    vmAddressMap[NodeIDS[i]], // server expects hostnames
+			LocalFile: localFileNames[i],
+		}
+	}
+	reqBody := server.MultiAppendReq{
+		HyDFSFileName: hydfsName,
+		Pairs:         pairs,
+	}
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(&reqBody); err != nil {
+		return fmt.Errorf("encode request: %w", err)
+	}
+
+	minReplies, err := c.minRepliesFor("all")
+	if err != nil {
+		return err
+	}
+
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/internal/multiappend?min_replies=%d", base, minReplies)
+
+	req, err := http.NewRequest(http.MethodPost, u, &buf)
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("do request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// Read and decode the body regardless of status to surface server errors clearly.
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("server %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var mresp server.MultiAppendResp
+	if err := json.Unmarshal(body, &mresp); err != nil {
+		return fmt.Errorf("decode response: %w; raw=%s", err, string(body))
+	}
+
+	// print a brief summary for the REPL UX
+	if len(mresp.Errors) > 0 {
+		fmt.Printf("multiappend: %d accepted, %d errors\n", mresp.Accepted, len(mresp.Errors))
+		for idx, msg := range mresp.Errors {
+			// idx is the index into the original pairs slice
+			if idx >= 0 && idx < len(pairs) {
+				fmt.Printf("  [%d] %s (%s)\n", idx, pairs[idx].NodeID, msg)
+			} else {
+				fmt.Printf("  [%d] %s\n", idx, msg)
+			}
+		}
+	} else {
+		fmt.Printf("multiappend: %d/%d accepted\n", mresp.Accepted, len(pairs))
+	}
+
+	return nil
+}
+
 // ---------- REPL ----------
 
 func splitArgs(line string) []string {
@@ -545,13 +642,14 @@ func main() {
 		case "help", "?":
 			fmt.Println(`
 Commands:
-  create <localfilename> <HyDFSfilename>   - upload and create atomically
-  append <localfilename> <HyDFSfilename>   - upload and append
-  get <HyDFSfilename> <localfilename>      - download to local path
-  ls <HyDFSfilename>                       - list file replicas and file ID
-  liststore							 	   - list all files stored on this node
-  list_mem_ids 						 	   - list all ring node IDs along with their tokens (sorted by node IDs)
-  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> - download from specific replica
+  create <localfilename> <HyDFSfilename>   					 				- upload and create atomically
+  append <localfilename> <HyDFSfilename>   					 				- upload and append
+  get <HyDFSfilename> <localfilename>      					 				- download to local path
+  ls <HyDFSfilename>                       					 				- list file replicas and file ID
+  liststore							 	   					 				- list all files stored on this node
+  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 				- download from specific replica
+  list_mem_ids 						 	  					 				- list all ring node IDs along with their tokens (sorted by node IDs)
+  multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ... - append multiple local files to a HyDFS file
   exit | quit
 `)
 
@@ -647,6 +745,37 @@ Commands:
 			//vmAddr = vmAddr + cli.cfg.HydfsHTTP
 			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
 			if err := cli.cmdGetFromReplica(vmAddr, args[2], args[3]); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "multiappend":
+			// multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ...
+			if len(args) < 4 {
+				fmt.Println("usage: multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ...")
+				continue
+			}
+
+			hydfsName := args[1]
+			rest := args[2:]
+
+			// Split rest into NodeIDs (01..10) followed by local file names (same count).
+			nodeIDs := make([]string, 0, 10)
+			i := 0
+			for i < len(rest) {
+				if _, ok := vmAddressMap[rest[i]]; !ok {
+					break
+				}
+				nodeIDs = append(nodeIDs, rest[i])
+				i++
+			}
+			localFiles := rest[i:]
+
+			if len(nodeIDs) == 0 || len(localFiles) == 0 || len(nodeIDs) != len(localFiles) || len(nodeIDs) > 10 {
+				fmt.Println("error: provide 1–10 VM codes (01..10) followed by the same number of local files")
+				continue
+			}
+
+			if err := cli.cmdMultiAppend(hydfsName, nodeIDs, localFiles); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 
