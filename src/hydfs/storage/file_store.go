@@ -121,6 +121,7 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 		return nil, os.ErrNotExist
 	}
 	if !ok {
+		fs.Log.Done("file does not exist", fileTokenStr, 0, 0)
 		return nil, os.ErrNotExist
 	}
 
