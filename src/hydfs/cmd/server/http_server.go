@@ -385,23 +385,7 @@ func (s *HTTPServer) handleMultiAppend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			// Server expects hostnames: validate/normalize by parsing to endpoint.
-			endpoint, err := nodeid.ParseStringToEndpoint(p.NodeID)
-			if err != nil {
-				mu.Lock()
-				errors[idx] = "invalid node_id (hostname expected): " + err.Error()
-				mu.Unlock()
-				return
-			}
-
-			nodeID := nodeid.NodeID{EP: endpoint}
-			replicaEndpoint, err := s.resolveReplicaEndpoint(nodeID)
-			if err != nil {
-				mu.Lock()
-				errors[idx] = "resolve replica endpoint: " + err.Error()
-				mu.Unlock()
-				return
-			}
+			replicaEndpoint := p.NodeID + s.Config.HydfsHTTP
 
 			// Build URL to that node’s user append endpoint.
 			u := fmt.Sprintf("%s/v1/user/append?hydfs_file_name=%s&local_file_name=%s&min_replies=%d",
