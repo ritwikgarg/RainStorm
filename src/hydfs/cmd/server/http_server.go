@@ -222,6 +222,7 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	fmt.Println("\n\n Handle GetFromReplica called with HyDFSfileName:", HyDFSfileName)
 	if vmAddress == "" || HyDFSfileName == "" || LocalFileName == "" {
 		http.Error(w, "missing query params: vmAddress, hydfs_file_name, local_file_name required", http.StatusBadRequest)
+		return
 	}
 
 	var (
@@ -229,8 +230,10 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	)
 
 	//check if vm_address is self or some other replica
-	selfCname := generic_utils.ResolveDNSFromIP(s.SelfNodeID.NodeIDToString())
+	selfCname := generic_utils.ResolveDNSFromIP(s.SelfNodeID.NodeIDToString())[-1:]
 	fmt.Printf("Self node CNAME: %s\n", selfCname)
+	ipfromVMAddress := generic_utils.ResolveDNSFromIP(vmAddress)
+	fmt.Printf("IP from vmAddress: %s\n", ipfromVMAddress)
 
 	if vmAddress == selfCname {
 		//self node, get file locally

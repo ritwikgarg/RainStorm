@@ -443,7 +443,7 @@ func (c *client) cmdGetFromReplica(vmAddress, hydfsName, localFileName string) e
 	// build request URL
 	base := ensureHTTPBase(c.cfg.HydfsHTTP)
 
-	u := fmt.Sprintf("%s/v1/internal/files/getfromreplica?vm_address%s&hydfs_file_name=%s&local_file_name=%s",
+	u := fmt.Sprintf("%s/v1/internal/files/getfromreplica?vm_address=%s&hydfs_file_name=%s&local_file_name=%s",
 		base, mustURLEncode(vmAddress), mustURLEncode(hydfsName), mustURLEncode(localFileName))
 
 	// issue GET
