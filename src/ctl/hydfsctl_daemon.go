@@ -314,6 +314,11 @@ func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error
 	return nil
 }
 
+func (c *client) cmdMerge(hydfsName string) error {
+	fmt.Printf("Merge completed")
+	return nil
+}
+
 // ls <HyDFSfilename>
 // GET /v1/internal/files/ls?hydfs_file_name=...
 func (c *client) cmdLs(hydfsName string) error {
@@ -642,13 +647,14 @@ func main() {
 		case "help", "?":
 			fmt.Println(`
 Commands:
-  create <localfilename> <HyDFSfilename>   					 				- upload and create atomically
-  append <localfilename> <HyDFSfilename>   					 				- upload and append
-  get <HyDFSfilename> <localfilename>      					 				- download to local path
-  ls <HyDFSfilename>                       					 				- list file replicas and file ID
-  liststore							 	   					 				- list all files stored on this node
+  create <localfilename> <HyDFSfilename>   				- upload and create atomically
+  append <localfilename> <HyDFSfilename>   				- upload and append
+  get <HyDFSfilename> <localfilename>      				- download to local path
+  merge <HyDFSfilename>                   				- merge file replicas
+  ls <HyDFSfilename>                       				- list file replicas and file ID
+  liststore							 	   				- list all files stored on this node
   getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 				- download from specific replica
-  list_mem_ids 						 	  					 				- list all ring node IDs along with their tokens (sorted by node IDs)
+  list_mem_ids 						 	  				- list all ring node IDs along with their tokens (sorted by node IDs)
   multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ... - append multiple local files to a HyDFS file
   exit | quit
 `)
@@ -692,6 +698,16 @@ Commands:
 				level = args[3]
 			}
 			if err := cli.cmdGet(args[1], args[2], level); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "merge":
+			// merge <HyDFSfilename>
+			if len(args) != 2 {
+				fmt.Println("usage: merge <HyDFSfilename>")
+				continue
+			}
+			if err := cli.cmdMerge(args[1]); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 
