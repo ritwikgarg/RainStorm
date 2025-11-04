@@ -230,7 +230,7 @@ func (s *HTTPServer) handleGetFromReplica(w http.ResponseWriter, r *http.Request
 	)
 
 	//check if vm_address is self or some other replica
-	selfCname := generic_utils.ResolveDNSFromIP(s.SelfNodeID.NodeIDToString())[-1:]
+	selfCname := generic_utils.ResolveDNSFromIP(s.SelfNodeID.NodeIDToString())
 	fmt.Printf("Self node CNAME: %s\n", selfCname)
 	ipfromVMAddress := generic_utils.ResolveDNSFromIP(vmAddress)
 	fmt.Printf("IP from vmAddress: %s\n", ipfromVMAddress)
