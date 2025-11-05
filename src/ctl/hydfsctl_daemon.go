@@ -12,10 +12,12 @@ import (
 	generic_utils "hydfs-g33/utils"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +25,17 @@ import (
 type client struct {
 	http *http.Client
 	cfg  config.Config
+}
+
+const letters = "abcdefghijklmnopqrstuvwxyz"
+
+func randomName(minLen, maxLen int) string {
+	length := rand.Intn(maxLen-minLen+1) + minLen
+	name := make([]byte, length)
+	for i := range name {
+		name[i] = letters[rand.Intn(len(letters))]
+	}
+	return string(name)
 }
 
 func newClient(cfg config.Config) *client {
@@ -575,6 +588,19 @@ func (c *client) cmdMultiAppend(hydfsName string, NodeIDS []string, localFileNam
 	return nil
 }
 
+func (c *client) cmdMultiCreate(n int, localFileName string) error {
+
+	for i := 0; i < n; i++ {
+		hydfsFileName := fmt.Sprintf("%s.txt", randomName(4, 8))
+
+		level := "quorum"
+		if err := c.cmdCreate(localFileName, hydfsFileName, level); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+	}
+	return nil
+}
+
 // ---------- REPL ----------
 
 func splitArgs(line string) []string {
@@ -656,6 +682,7 @@ Commands:
   getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 	- download from specific replica
   list_mem_ids 						 - list all ring node IDs along with their tokens (sorted by node IDs)
   multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ... - append multiple local files to a HyDFS file
+  multicreate n <localfile> ... - create n HyDFS files by uploading multiple local files
   exit | quit
 `)
 
@@ -792,6 +819,26 @@ Commands:
 			}
 
 			if err := cli.cmdMultiAppend(hydfsName, nodeIDs, localFiles); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		case "multicreate":
+			// multicreate n <localfile>
+			if len(args) < 3 {
+				fmt.Println("usage: multicreate n <localfile>")
+				continue
+			}
+
+			//convert n-> arg[1] from string to integer
+			n, err := strconv.Atoi(args[1])
+			if err != nil || n <= 0 {
+				fmt.Println("error: invalid n:", args[1])
+				continue
+			}
+			localFile := args[2]
+
+			fmt.Printf("Creating %d HyDFS files by uploading local file %q\n", n, localFile)
+			if err := cli.cmdMultiCreate(n, localFile); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
 			}
 
