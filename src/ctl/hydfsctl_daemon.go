@@ -590,14 +590,28 @@ func (c *client) cmdMultiAppend(hydfsName string, NodeIDS []string, localFileNam
 
 func (c *client) cmdMultiCreate(n int, localFileName string) error {
 
+	filesNames := make([]string, n)
 	for i := 0; i < n; i++ {
 		hydfsFileName := fmt.Sprintf("%s.txt", randomName(4, 8))
+		filesNames[i] = hydfsFileName
 
+		fmt.Printf("\n\nCreating HyDFS file %q by uploading local file %q\n", hydfsFileName, localFileName)
+		// Use default consistency level "quorum"
 		level := "quorum"
 		if err := c.cmdCreate(localFileName, hydfsFileName, level); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 		}
 	}
+
+	//print all the filesnames created in one line
+	fmt.Println("\nCreated HyDFS files:")
+	for i, name := range filesNames {
+		if i > 0 {
+			fmt.Print(", ")
+		}
+		fmt.Print(name)
+	}
+	fmt.Println()
 	return nil
 }
 
