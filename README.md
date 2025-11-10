@@ -6,7 +6,7 @@ hydfs-g33 is a hybrid distributed file system (HyDFS) and key-value store inspir
 - A membership and failure-detection subsystem that provides dynamic group membership, protocol switching, and an HTTP admin interface.
 - A HyDFS storage and routing subsystem that stores logical files as manifests + chunked data, uses a consistent-hash ring for replica placement, and performs re-replication and GC when the ring changes.
 
-Key implementation points (mapped to the codebase):
+Key implementation points:
 - Membership daemon (`src/membership/daemon`) supports two protocols: gossip and ping/ack. The active protocol is configurable at runtime and piggybacks cluster config updates on protocol messages.
 - Failure detection is handled via a `suspicion.Manager` that can be enabled/disabled and tuned (TSuspect/TFail/TCleanup). The Ping/Ack loop uses an inflight tracker to observe ping timeouts.
 - An introducer TCP server assists new nodes to join the cluster; nodes can also be configured as introducers.
@@ -23,7 +23,6 @@ Key implementation points (mapped to the codebase):
 * Consistent-hash ring & replica management: ring tokens determine replica sets; `ReplicaManager` computes per-node local plans (pushes + GC) when nodes join/leave and executes them via an HTTP mover.
 * Chunked storage + manifests: logical files are represented by manifests (ordered append ops) and streaming chunk data; manifests provide deterministic merge and versioning semantics for concurrent appends.
 * Re-replication & garbage collection: when the ring changes the node planner computes which token ranges to push to peers and which ranges to GC locally to restore the target replication factor.
-* HTTP-based data transfer for replication: an `HTTPMover` posts file data to peer replica endpoints (`/v1/replica/create_with_data`) and handles idempotency/204/409 semantics.
 * Hydfs control client: `hydfsctl` (in `src/ctl`) can connect to the daemon for file operations (create, append, get, liststore, getfromreplica, multicreate/multiappend, merge, etc.).
 * Runtime-configurable knobs: many parameters (PingEvery, GossipPeriod, PingFanout/GossipFanout, DropRateRecv, TSuspect/TFail/TCleanup, ports) are exposed through `config.json` and can be live-tuned via the HTTP API.
 
