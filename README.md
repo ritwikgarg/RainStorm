@@ -1,6 +1,4 @@
-# hydfs-g33
-
-Distributed Group Membership (DGM) - Group 33
+# Hybrid Distributed File System (HyDFS) - Group 33
 
 ## Overview
 hydfs-g33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
@@ -14,26 +12,75 @@ hydfs-g33 is a distributed systems project implementing group membership, failur
 ## Directory Structure
 
 ```
-src/                   # Source code
-  pkg/
-    memberd/           # Main membership daemon
-    protocol/          # Gossip and ping/ack protocols
-    store/             # Membership store
-    suspicion/         # Failure suspicion manager
-    transport/         # UDP transport layer
-    utils/             # Utility functions
-    wire/              # Wire protocol and encoding
-  go.mod               # Go module file
-
+config.json            # System configuration file
+README.md              # Project documentation
+dataset/               # Test datasets and sample files
+  business_*.txt
+  text_*.txt
+llm/                   # LLM notes and chat logs
+  chat.txt
 setup/                 # Scripts for VM setup and orchestration
   setup.bash           # Local setup script
   vm_setup.bash        # VM setup automation
   start_server.bash    # Start membership server
   kill.bash            # Kill all running processes
 
-config.json            # System configuration file
-README.md              # Project documentation
-MP2_Report_G33         # Project Report
+src/                   # Source code (Go)
+  go.mod               # Go module file
+  config/
+    config.go
+  ctl/
+    hydfsctl_daemon.go
+  hydfs/
+    cmd/
+      hydfsd/
+        hydfs_daemon.go
+      server/
+        http_server.go
+    ring/
+      replica_manager.go
+      ring_manager.go
+      ring.go
+    routing/
+      router.go
+    storage/
+      chunk_store.go
+      file_enumerator.go
+      file_store.go
+      fs_paths.go
+      manifest.go
+    utils/
+      ascii_ring.go
+      ids.go
+    main/
+      main.go
+    membership/
+      daemon/
+        config_diff.go
+        daemon.go
+      node/
+        nodeid.go
+      protocol/
+        common/
+          inflight.go
+          peers.go
+        gossip/
+          loop.go
+        pingack/
+          loop.go
+      store/
+        membership.go
+        subscriber.go
+      suspicion/
+        manager.go
+      transport/
+        udp.go
+      utils/
+        colors.go
+      wire/
+        codec.go
+  utils/
+    utils.go
 ```
 
 
@@ -85,32 +132,50 @@ bash vm_setup.bash setup   # Setup all VMs
 bash vm_setup.bash start   # Start servers on all VMs
 ```
 
-### 2. Start the Membership Daemon
+### 2. Start the HyDFS Daemon
 
-If the automation scripts were run, the membership daemon will already be running on each VM. You can attach to the session (if using tmux):
+If the automation scripts were run, the hydfs daemon will already be running on each VM. You can attach to the session (if using tmux):
 
 ```
-sudo tmux -S /tmp/tmux-cs-425-mp2.sock attach-session -t cs-425-shared-mp2
+sudo tmux -S /tmp/tmux-cs-425-mp3.sock attach-session -t cs-425-shared-mp3
 ```
 
 Or run directly:
 
 ```
-cd src/membership/memberd
 --> if introducer:
-    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/hydfs-g33/src/membership/memberd && go run main.go -is-introducer"
+    sudo tmux -S /tmp/tmux-cs-425-mp3.sock new-session -d -s cs-425-shared-mp3 "cd /home/mp3/hydfs-g33/src/main && go run main.go -is-introducer"
 --> else:
-    sudo tmux -S /tmp/tmux-cs-425-mp2.sock new-session -d -s cs-425-shared-mp2 "cd /home/mp2/hydfs-g33/src/membership/memberd && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
+    sudo tmux -S /tmp/tmux-cs-425-mp3.sock new-session -d -s cs-425-shared-mp3 "cd /home/mp3/hydfs-g33/src/main && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
 ```
 
-### 3. Monitor Membership & Failures
+### 3. Hydfs CTL Daemon
+To interact with the hydfs daemon, you can use the hydfsctl daemon located in `src/ctl/hydfsctl_daemon.go`. This tool allows you to send commands and queries to the running hydfs daemon.
+
+```
+sudo tmux -S /tmp/tmux-cs-425-mp3-ctl.sock attach-session -t cs-425-shared-mp3-ctl
+```
+
+Or run directly:
+
+```
+sudo tmux -S /tmp/tmux-cs-425-mp3-ctl.sock new-session -d -s cs-425-shared-mp3-ctl "cd /home/mp3/hydfs-g33/src/ctl && go run hydfsctl_daemon.go -is-ctl-client"
+```
+
+### 4. Hydfs Daemon Features
+The hydfs daemon provides the following features: 
+ - Ring management, data storage, routing, and an HTTP server for configuration and monitoring.
+ - Uses membership management, gossip/pingack protocols, and failure detection.
+
+### 5. Monitor Membership & Failures
 
 Membership and failure events are logged and can be monitored via the daemon output. Configuration is managed via `config.json` and command-line flags.
 
 ## Usage
 
 - Configuration is managed via `config.json`.
-- Main entry point is in `src/membership/memberd/main.go`.
+- Main entry point for the hydfs daemon is in `src/hydfs/`.
+- Main entry point for membership is in `src/membership/`.
 - Membership, gossip, and failure detection logic are in `src/membership/protocol/`, `src/membership/store/`, and `src/membership/suspicion/`.
 
 ## Ports Information
@@ -118,8 +183,62 @@ Membership and failure events are logged and can be monitored via the daemon out
 - **5000:** Application port (UDP). Each node runs its main membership and gossip protocol on this port.
 - **6000:** Introducer port (TCP). Used for new nodes joining the group; the introducer listens here for join requests.
 - **8080:** HTTP server port (TCP). Used for changing configuration parameters at runtime via HTTP requests.
+- **10010**: Hydfs Daemon port (TCP). Used for hydfs daemon operations.
 
-## API Endpoints
+## Hydfs Daemon Commands
+
+The hydfs daemon supports various commands for file operations and system management. Use the hydfsctl daemon to send commands to the hydfs daemon.
+## Example Commands
+- **Create a file:**
+  ```
+  create <localfilename> <HyDFSfilename>
+  ```
+- **Append to a file:**
+  ``` 				
+  append <localfilename> <HyDFSfilename>
+  ```
+- **Download a file:**
+  ```
+  get <HyDFSfilename> <localfilename>
+  ```
+- **Merge file replicas:**
+  ```
+  merge <HyDFSfilename>
+  ```
+- **List file replicas:**
+  ```
+  ls <HyDFSfilename>
+  ```
+- **List all stored files:**
+  ```
+  liststore
+  ```
+- **Download from a specific replica:**
+  ```
+  getfromreplica <VMAddress> <HyDFSfilename> <localfilename>
+  ```
+- **List ring node IDs and tokens:**
+  ```
+  list_mem_ids
+  ```
+- **Multiple file operations:**
+  ```
+  multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ...
+  ```
+- **Create multiple files:**
+  ```
+  multicreate n <localfile> ...
+  ```
+- **Help command:**
+  ```
+  help
+  ```
+- **Exit the hydfsctl daemon:**
+  ``` 
+  exit | quit
+  ```
+
+## Membership API Endpoints
 
 The HTTP server (port 8080) exposes several endpoints for monitoring and controlling the distributed group membership system. Example usage with `curl`:
 
@@ -179,9 +298,3 @@ Contributions are welcome!
 ## Authors & Acknowledgments
 - Group 33, Distributed Systems (CS 425), Fall 2025
 - Special thanks to course staff and contributors
-
-## License
-This project is for educational use only.
-
-## Project Status
-Actively maintained for the Fall 2025 semester.
