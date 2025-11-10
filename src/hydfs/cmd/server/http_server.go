@@ -58,19 +58,13 @@ func (s *HTTPServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET  /v1/replica/files/manifest", s.handleReplicaManifest)
 
 	// --- Internal (admin) endpoints ---
-	//write to handle cmdLs response from ctl getting called by ctl
 	mux.HandleFunc("GET /v1/internal/files/fileexists", s.handleFileExists)
 	mux.HandleFunc("GET /v1/internal/files/ls", s.handleLs)
 	mux.HandleFunc("GET /v1/internal/files/liststore", s.handleListStore)
 	mux.HandleFunc("GET /v1/internal/membership/list_mem_ids", s.handleListMemIDs)
 	mux.HandleFunc("GET /v1/internal/files/getfromreplica", s.handleGetFromReplica)
 	mux.HandleFunc("POST /v1/internal/multiappend", s.handleMultiAppend)
-
-	// --- Health ---
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
+	mux.HandleFunc("GET /v1/internal/merge", s.handleMerge)
 }
 
 func (s *HTTPServer) Register(mux *http.ServeMux) { s.routes(mux) }
@@ -477,6 +471,163 @@ func condErrors(m map[int]string) map[int]string {
 		return nil
 	}
 	return m
+}
+
+type FileChunkDiff struct {
+	File           string              `json:"file"`
+	GlobalChunkIDs []string            `json:"global_chunk_ids"` // union across replicas
+	MissingByNode  map[string][]string `json:"missing_by_node"`  // nodeID -> missing chunkIDs
+	Errors         map[string]string   `json:"errors,omitempty"` // nodeID -> error
+}
+
+type MergeResponse struct {
+	ReplicaSets map[string][]ring.Node   `json:"replica_sets"`
+	Diffs       map[string]FileChunkDiff `json:"diffs"`
+}
+
+func chunkIDsFromManifest(m *storage.Manifest) []string {
+	if m == nil {
+		return nil
+	}
+	var ids []string
+	for _, op := range m.Ops {
+		for _, chunkID := range op.ChunkIDs {
+			ids = append(ids, string(chunkID))
+		}
+	}
+	return ids
+}
+
+func toSet(ss []string) map[string]struct{} {
+	s := make(map[string]struct{}, len(ss))
+	for _, x := range ss {
+		s[x] = struct{}{}
+	}
+	return s
+}
+
+func keys(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func (s *HTTPServer) handleMerge(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("\n\n Handle MERGE called at node:", s.SelfNodeID.NodeIDToString())
+
+	// 1) List files stored locally on this node.
+	tokenRange := ring.TokenRange{Start: 0, End: ^uint64(0)}
+	files, err := s.FileIndex.List(tokenRange)
+	if err != nil {
+		http.Error(w, "merge: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Build replica sets for each file.
+	replicaSets := make(map[string][]ring.Node, len(files))
+	for _, f := range files {
+		replicaSets[f.Name] = s.Router.ReplicaSet(f.Name)
+	}
+
+	// 2) For each file, fetch manifests from all replicas and diff them.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	diffs := make(map[string]FileChunkDiff, len(files))
+
+	for _, f := range files {
+		fileName := f.Name
+		replicas := s.Router.ReplicaSet(fileName)
+		if len(replicas) == 0 {
+			// keep an entry with error info
+			diffs[fileName] = FileChunkDiff{
+				File:          fileName,
+				MissingByNode: map[string][]string{},
+				Errors:        map[string]string{"_all": "no replicas available"},
+			}
+			continue
+		}
+
+		type manProbe struct {
+			nodeID   nodeid.NodeID
+			manifest *storage.Manifest
+			err      error
+		}
+
+		results := make(chan manProbe, len(replicas))
+		for _, rp := range replicas {
+			nodeID := rp.NodeID
+			go func(addr nodeid.NodeID) {
+				m, err := s.fetchManifest(ctx, addr, fileName)
+				results <- manProbe{nodeID: addr, manifest: m, err: err}
+			}(nodeID)
+		}
+
+		// Collect all replies (full diff, not just quorum).
+		manByNode := make(map[string]*storage.Manifest, len(replicas))
+		errByNode := make(map[string]string)
+
+		for i := 0; i < len(replicas); i++ {
+			res := <-results
+			key := res.nodeID.NodeIDToString()
+			if res.err != nil {
+				errByNode[key] = res.err.Error()
+				continue
+			}
+			manByNode[key] = res.manifest
+		}
+
+		// 3) Build the union of chunk IDs across all available manifests.
+		union := make(map[string]struct{})
+		for _, m := range manByNode {
+			for _, cid := range chunkIDsFromManifest(m) {
+				union[cid] = struct{}{}
+			}
+		}
+		unionList := keys(union)
+		sort.Strings(unionList)
+
+		// 4) Compute missing chunks per replica.
+		missingByNode := make(map[string][]string, len(replicas))
+		for _, rp := range replicas {
+			key := rp.NodeID.NodeIDToString()
+			m := manByNode[key]
+			if m == nil {
+				// If manifest missing (error), mark all union chunks as missing.
+				if len(union) > 0 {
+					missingByNode[key] = append([]string(nil), unionList...)
+				} else {
+					missingByNode[key] = nil
+				}
+				continue
+			}
+			have := toSet(chunkIDsFromManifest(m))
+			var missing []string
+			for cid := range union {
+				if _, ok := have[cid]; !ok {
+					missing = append(missing, cid)
+				}
+			}
+			sort.Strings(missing)
+			missingByNode[key] = missing
+		}
+
+		diffs[fileName] = FileChunkDiff{
+			File:           fileName,
+			GlobalChunkIDs: unionList,
+			MissingByNode:  missingByNode,
+			Errors:         errByNode,
+		}
+	}
+
+	// 5) Respond: replica sets + diffs (missing chunks per replica per file).
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(MergeResponse{
+		ReplicaSets: replicaSets,
+		Diffs:       diffs,
+	})
 }
 
 // ---------- helpers -----------

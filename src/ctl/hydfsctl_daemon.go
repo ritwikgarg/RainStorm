@@ -314,8 +314,88 @@ func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error
 	return nil
 }
 
+// merge
+// GET /v1/internal/merge
 func (c *client) cmdMerge(hydfsName string) error {
-	fmt.Printf("Merge completed")
+	// Build request URL
+	base := ensureHTTPBase(c.cfg.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/internal/merge", base)
+	if hydfsName != "" {
+		u = fmt.Sprintf("%s/v1/internal/merge", base)
+	}
+
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// Decode server response
+	var out struct {
+		ReplicaSets map[string][]ring.Node          `json:"replica_sets"`
+		Diffs       map[string]server.FileChunkDiff `json:"diffs"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	if len(out.ReplicaSets) == 0 && len(out.Diffs) == 0 {
+		fmt.Println("merge: no files found on this node")
+		return nil
+	}
+
+	// Pretty print
+	fmt.Println("merge results")
+	for fileName, reps := range out.ReplicaSets {
+		fmt.Printf("\nfile: %q\n", fileName)
+		fmt.Println("replicas:")
+		for i, r := range reps {
+			fmt.Printf("  [%d] %-20s ring_id=%d\n",
+				i,
+				generic_utils.ResolveDNSFromIP(r.NodeID.NodeIDToString()),
+				r.Token,
+			)
+		}
+
+		// Per-file diff details
+		if diff, ok := out.Diffs[fileName]; ok {
+			if len(diff.Errors) > 0 {
+				fmt.Println("errors:")
+				for nodeStr, msg := range diff.Errors {
+					fmt.Printf("  %s: %s\n", generic_utils.ResolveDNSFromIP(nodeStr), msg)
+				}
+			}
+
+			// Missing chunks by replica
+			if len(diff.MissingByNode) > 0 {
+				anyMissing := false
+				for nodeStr, chunks := range diff.MissingByNode {
+					if len(chunks) > 0 {
+						if !anyMissing {
+							fmt.Println("missing chunks (by replica):")
+							anyMissing = true
+						}
+						fmt.Printf("  %s: %d chunk(s)\n",
+							generic_utils.ResolveDNSFromIP(nodeStr), len(chunks))
+						// Uncomment to list chunk IDs verbatim:
+						// for _, id := range chunks {
+						//     fmt.Printf("    - %s\n", id)
+						// }
+					}
+				}
+				if !anyMissing {
+					fmt.Println("missing chunks: none")
+				}
+			}
+		}
+	}
+
+	fmt.Println("\nMerge completed")
 	return nil
 }
 
@@ -354,7 +434,7 @@ func (c *client) cmdLs(hydfsName string) error {
 		return nil
 	}
 
-	// print a tidy summary
+	// print a summary
 	fmt.Printf("ls %q\n", out.HyDFSFileName)
 	fmt.Printf("file_id=%d\n", out.FileToken)
 	fmt.Println("replicas:")
