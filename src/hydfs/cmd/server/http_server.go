@@ -194,9 +194,9 @@ func (s *HTTPServer) handleListMemIDs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nodes := currentRing.Nodes()
-	// Sort nodes by NodeID string
+	// Sort nodes by Ring token
 	sort.Slice(nodes, func(i, j int) bool {
-		return generic_utils.ResolveDNSFromIP(nodes[i].NodeID.NodeIDToString()) < generic_utils.ResolveDNSFromIP(nodes[j].NodeID.NodeIDToString())
+		return nodes[i].Token < nodes[j].Token
 	})
 
 	response := ListMemIDsResponse{
@@ -621,7 +621,7 @@ func (s *HTTPServer) handleMerge(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(MergeResponse{
-		ReplicaSets: replicaSets,                  // { hydfsName: [...] }
+		ReplicaSets: replicaSets, // { hydfsName: [...] }
 		Diffs:       map[string]FileChunkDiff{hydfsName: diff},
 	})
 }
