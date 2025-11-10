@@ -525,3 +525,4 @@ This keeps your per-append semantics intact (it’s “one append” in the mani
 
 
 If you want, I can sketch the tiny data structures for **segment headers** and the **append manifest entry** (including a “batch of subchunks” form) so you can implement this cleanly.
+

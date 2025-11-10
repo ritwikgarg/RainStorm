@@ -159,6 +159,7 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 	}
 	m.AddOp(op)
 	m.Version++
+	m.FileSize += total
 	m.LastUpdate = time.Now()
 	m.SortOps()
 
