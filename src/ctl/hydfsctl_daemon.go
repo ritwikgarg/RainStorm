@@ -335,6 +335,8 @@ func (c *client) cmdMerge(hydfsName string) error {
 	u := fmt.Sprintf("%s/v1/internal/merge?", base)
 	if hydfsName != "" {
 		u = fmt.Sprintf("%s/v1/internal/merge?hydfs_file_name=%s", base, mustURLEncode(hydfsName))
+	} else {
+		fmt.Print("merge command requires a HyDFS filename")
 	}
 
 	resp, err := c.http.Get(u)
@@ -770,13 +772,13 @@ Commands:
   create <localfilename> <HyDFSfilename>   				- upload and create atomically
   append <localfilename> <HyDFSfilename>   				- upload and append
   get <HyDFSfilename> <localfilename>      				- download to local path
-  merge <HyDFSfilename>                       			- merge file replicas
+  merge <HyDFSfilename>                       				- merge file replicas
   ls <HyDFSfilename>                          				- list file replicas and file ID
   liststore                                             		- list all files stored on this node
-  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 			- download from specific replica
-  list_mem_ids 						 			- list all ring node IDs along with their tokens (sorted by node IDs)
+  getfromreplica <VMAddress> <HyDFSfilename> <localfilename> 	- download from specific replica
+  list_mem_ids 						 	- list all ring node IDs along with their tokens (sorted by node IDs)
   multiappend <HyDFSfilename> <VMi> <VMj> ... <localfilei> <localfilej> ... - append multiple local files to a HyDFS file
-  multicreate n <localfile> ... 						- create n HyDFS files by uploading multiple local files
+  multicreate n <localfile> ... 				- create n HyDFS files by uploading multiple local files
   exit | quit
 `)
 
