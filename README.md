@@ -1,86 +1,105 @@
 # Hybrid Distributed File System (HyDFS) - Group 33
 
 ## Overview
-hydfs-g33 is a distributed systems project implementing group membership, failure detection, and gossip-based communication. The system is built in Go and designed to run across multiple virtual machines (VMs). It supports dynamic membership, failure detection using ping/ack and gossip heartbeat protocols along with piggyback dissemination of membership information.
+hydfs-g33 is a hybrid distributed file system (HyDFS) and key-value store inspired by ideas from Cassandra (consistent-hash ring + replication) and HDFS (chunked storage with manifests). The implementation is in Go and is intended to run across multiple VMs. The project combines two coordinated subsystems:
+
+- A membership and failure-detection subsystem that provides dynamic group membership, protocol switching, and an HTTP admin interface.
+- A HyDFS storage and routing subsystem that stores logical files as manifests + chunked data, uses a consistent-hash ring for replica placement, and performs re-replication and GC when the ring changes.
+
+Key implementation points (mapped to the codebase):
+- Membership daemon (`src/membership/daemon`) supports two protocols: gossip and ping/ack. The active protocol is configurable at runtime and piggybacks cluster config updates on protocol messages.
+- Failure detection is handled via a `suspicion.Manager` that can be enabled/disabled and tuned (TSuspect/TFail/TCleanup). The Ping/Ack loop uses an inflight tracker to observe ping timeouts.
+- An introducer TCP server assists new nodes to join the cluster; nodes can also be configured as introducers.
+- The membership store maintains member entries, incarnation numbers, and state transitions and exposes a simple HTTP API for inspection and admin operations.
+- HyDFS routing and replication are implemented with a token ring (`src/hydfs/ring`) and a `ReplicaManager` that computes local push/GC plans on ring changes and executes transfers via an HTTP mover.
+- Storage is chunk/manifest-based (`src/hydfs/storage`): manifests record ordered append operations (with client IDs, sequences, timestamps and chunk lists) and are used to deterministically merge concurrent appends.
+- A control client/daemon (`src/ctl/hydfsctl_daemon.go`) provides a CLI-like interface to issue file operations (create, append, get, list, merge) against the HyDFS daemon.
+
 ## Features
-* **Group Membership:** Each VM maintains a membership list and updates it using gossip/pingack protocols.
-* **Failure Detection:** Nodes periodically ping/gossip to each other and use suspicion mechanisms to detect failures.
-* **Gossip/PingACK Protocol:** Membership and state changes are propagated efficiently using piggy-back communication.
-* **Configurable:** System parameters are controlled via a central `config.json` file and also from command-line flags.
+* Protocols: supports both gossip and ping/ack membership protocols with runtime switching. Both protocols piggyback cluster config updates onto normal messages.
+* Failure detection & suspicion: a configurable suspicion manager (TSuspect/TFail/TCleanup) detects suspect/failed nodes; ping/ack mode uses timeout-based inflight tracking.
+* Introducer-based bootstrapping: nodes can join via an introducer TCP server; the introducer is optional and runs in its own goroutine in the daemon.
+* Membership store & HTTP admin: membership state is stored and exposed via an HTTP admin API (endpoints: /get, /set, /list_mem, /list_self, /display_suspects, /display_protocol, /switch, /leave).
+* Consistent-hash ring & replica management: ring tokens determine replica sets; `ReplicaManager` computes per-node local plans (pushes + GC) when nodes join/leave and executes them via an HTTP mover.
+* Chunked storage + manifests: logical files are represented by manifests (ordered append ops) and streaming chunk data; manifests provide deterministic merge and versioning semantics for concurrent appends.
+* Re-replication & garbage collection: when the ring changes the node planner computes which token ranges to push to peers and which ranges to GC locally to restore the target replication factor.
+* HTTP-based data transfer for replication: an `HTTPMover` posts file data to peer replica endpoints (`/v1/replica/create_with_data`) and handles idempotency/204/409 semantics.
+* Hydfs control client: `hydfsctl` (in `src/ctl`) can connect to the daemon for file operations (create, append, get, liststore, getfromreplica, multicreate/multiappend, merge, etc.).
+* Runtime-configurable knobs: many parameters (PingEvery, GossipPeriod, PingFanout/GossipFanout, DropRateRecv, TSuspect/TFail/TCleanup, ports) are exposed through `config.json` and can be live-tuned via the HTTP API.
 
 
 ## Directory Structure
 
 ```
-config.json            # System configuration file
-README.md              # Project documentation
-dataset/               # Test datasets and sample files
-  business_*.txt
-  text_*.txt
-llm/                   # LLM notes and chat logs
-  chat.txt
-setup/                 # Scripts for VM setup and orchestration
-  setup.bash           # Local setup script
-  vm_setup.bash        # VM setup automation
-  start_server.bash    # Start membership server
-  kill.bash            # Kill all running processes
+config.json                  # System configuration file (cluster knobs and runtime parameters)
+README.md                    # Project documentation
+dataset/                     # Test datasets and sample files used for experiments
+  business_*.txt             # sample input files used by evaluation scripts
+  text_*.txt                 # text files of various sizes for throughput/latency tests
+llm/                         # LLM notes and chat logs
+  chat.txt                   # conversation / notes
+setup/                       # Scripts for VM setup and orchestration
+  setup.bash                 # Local single-VM setup/install script
+  vm_setup.bash              # Multi-VM orchestration script (setup/start/stop)
+  start_server.bash          # Starts servers/daemons across nodes
+  kill.bash                  # Kills running test processes / daemons
 
-src/                   # Source code (Go)
-  go.mod               # Go module file
+src/                         # Source code (Go)
+  go.mod                     # Go module file (dependencies)
   config/
-    config.go
+    config.go                # Configuration structures, parsing, DTO and live-apply logic
   ctl/
-    hydfsctl_daemon.go
+    hydfsctl_daemon.go       # hydfs control client/daemon: CLI for file ops and test orchestration
   hydfs/
     cmd/
       hydfsd/
-        hydfs_daemon.go
+        hydfs_daemon.go      # HyDFS daemon entrypoint for storage node (starts HTTP + replica manager)
       server/
-        http_server.go
+        http_server.go       # HTTP API used for client/replica endpoints (upload, download, replica management)
     ring/
-      replica_manager.go
-      ring_manager.go
-      ring.go
+      replica_manager.go     # Plans local push/GC on ring changes and executes re-replication via HTTPMover
+      ring_manager.go        # Builds/updates the logical token ring from membership information
+      ring.go                # Ring utilities: tokens, predecessor/successor, node iteration
     routing/
-      router.go
+      router.go              # Maps file tokens to replica set (replica selection logic)
     storage/
-      chunk_store.go
-      file_enumerator.go
-      file_store.go
-      fs_paths.go
-      manifest.go
+      chunk_store.go         # Low-level chunk storage (read/write chunk blobs)
+      file_enumerator.go     # Enumerates files & tokens for re-replication and GC
+      file_store.go          # High-level file store: manifest+chunks management and stream IO
+      fs_paths.go            # Filesystem layout and path helpers for manifests/chunks
+      manifest.go            # Manifest structure and deterministic append/merge logic (append ops)
     utils/
-      ascii_ring.go
-      ids.go
+      ascii_ring.go          # ASCII helpers for pretty-printing ring/token maps
+      ids.go                 # ID/token utilities and hashing helpers
     main/
-      main.go
+      main.go                # Local hydfs/membership binary (convenience runner)
     membership/
       daemon/
-        config_diff.go
-        daemon.go
+        config_diff.go       # Utilities to compute and log config diffs
+        daemon.go            # Membership daemon: starts gossip/pingack loops, introducer, HTTP admin
       node/
-        nodeid.go
+        nodeid.go            # NodeID, endpoint and timestamp helpers
       protocol/
         common/
-          inflight.go
-          peers.go
-        gossip/
-          loop.go
-        pingack/
-          loop.go
-      store/
-        membership.go
-        subscriber.go
-      suspicion/
-        manager.go
-      transport/
-        udp.go
-      utils/
-        colors.go
-      wire/
-        codec.go
+          inflight.go        # Inflight tracker used by ping/ack for nonce/timeouts
+          peers.go           # Peer selection helpers used by both gossip and ping/ack
+        gossip/     
+          loop.go            # Gossip protocol loop: periodic gossip + recv and merge
+        pingack/     
+          loop.go            # Ping/Ack protocol loop: periodic ping, ACK handling, inflight tracking
+      store/     
+        membership.go        # Membership store: entries, incarnation, merge rules and snapshot
+        subscriber.go        # Subscriber interface for components that react to membership changes
+      suspicion/     
+        manager.go           # Suspicion manager: scanner that marks suspect/fail and issues GC/cleanup
+      transport/     
+        udp.go               # UDP wrapper used by both protocols (Read/Write helpers)
+      utils/     
+        colors.go            # Terminal color constants used in logging
+      wire/     
+        codec.go             # Wire encoding/decoding of membership messages (ping/ack/gossip)
   utils/
-    utils.go
+    utils.go                 # Generic helpers (DNS resolution, string utilities)
 ```
 
 
