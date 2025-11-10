@@ -513,120 +513,116 @@ func keys(m map[string]struct{}) []string {
 	}
 	return out
 }
-
 func (s *HTTPServer) handleMerge(w http.ResponseWriter, r *http.Request) {
 	fmt.Println("\n\n Handle MERGE called at node:", s.SelfNodeID.NodeIDToString())
 
-	// 1) List files stored locally on this node.
-	tokenRange := ring.TokenRange{Start: 0, End: ^uint64(0)}
-	files, err := s.FileIndex.List(tokenRange)
-	if err != nil {
-		http.Error(w, "merge: "+err.Error(), http.StatusInternalServerError)
+	// ---- 0) Parse and validate the target file name ----
+	hydfsName := r.URL.Query().Get("hydfs_file_name")
+	if hydfsName == "" {
+		http.Error(w, "merge: missing query param 'hydfs_file_name'", http.StatusBadRequest)
 		return
 	}
 
-	// Build replica sets for each file.
-	replicaSets := make(map[string][]ring.Node, len(files))
-	for _, f := range files {
-		replicaSets[f.Name] = s.Router.ReplicaSet(f.Name)
+	// ---- 1) Compute replica set for this file ----
+	replicas := s.Router.ReplicaSet(hydfsName)
+	replicaSets := map[string][]ring.Node{
+		hydfsName: replicas,
+	}
+	if len(replicas) == 0 {
+		// Return a response with empty replica set and an error for this file.
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(MergeResponse{
+			ReplicaSets: replicaSets,
+			Diffs: map[string]FileChunkDiff{
+				hydfsName: {
+					File:           hydfsName,
+					GlobalChunkIDs: nil,
+					MissingByNode:  map[string][]string{},
+					Errors:         map[string]string{"_all": "no replicas available"},
+				},
+			},
+		})
+		return
 	}
 
-	// 2) For each file, fetch manifests from all replicas and diff them.
+	// ---- 2) Fetch manifests from all replicas for this file ----
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	diffs := make(map[string]FileChunkDiff, len(files))
+	type manProbe struct {
+		nodeID   nodeid.NodeID
+		manifest *storage.Manifest
+		err      error
+	}
 
-	for _, f := range files {
-		fileName := f.Name
-		replicas := s.Router.ReplicaSet(fileName)
-		if len(replicas) == 0 {
-			// keep an entry with error info
-			diffs[fileName] = FileChunkDiff{
-				File:          fileName,
-				MissingByNode: map[string][]string{},
-				Errors:        map[string]string{"_all": "no replicas available"},
+	results := make(chan manProbe, len(replicas))
+	for _, rp := range replicas {
+		nodeID := rp.NodeID
+		go func(addr nodeid.NodeID) {
+			m, err := s.fetchManifest(ctx, addr, hydfsName)
+			results <- manProbe{nodeID: addr, manifest: m, err: err}
+		}(nodeID)
+	}
+
+	manByNode := make(map[string]*storage.Manifest, len(replicas))
+	errByNode := make(map[string]string)
+	for i := 0; i < len(replicas); i++ {
+		res := <-results
+		key := res.nodeID.NodeIDToString()
+		if res.err != nil {
+			errByNode[key] = res.err.Error()
+			continue
+		}
+		manByNode[key] = res.manifest
+	}
+
+	// ---- 3) Build the union of chunk IDs across all available manifests ----
+	union := make(map[string]struct{})
+	for _, m := range manByNode {
+		for _, cid := range chunkIDsFromManifest(m) {
+			union[cid] = struct{}{}
+		}
+	}
+	unionList := keys(union)
+	sort.Strings(unionList)
+
+	// ---- 4) Compute missing chunks per replica for this file ----
+	missingByNode := make(map[string][]string, len(replicas))
+	for _, rp := range replicas {
+		key := rp.NodeID.NodeIDToString()
+		m := manByNode[key]
+		if m == nil {
+			// If we couldn't get a manifest from this node, mark all union chunks as missing.
+			if len(union) > 0 {
+				missingByNode[key] = append([]string(nil), unionList...)
+			} else {
+				missingByNode[key] = nil
 			}
 			continue
 		}
-
-		type manProbe struct {
-			nodeID   nodeid.NodeID
-			manifest *storage.Manifest
-			err      error
-		}
-
-		results := make(chan manProbe, len(replicas))
-		for _, rp := range replicas {
-			nodeID := rp.NodeID
-			go func(addr nodeid.NodeID) {
-				m, err := s.fetchManifest(ctx, addr, fileName)
-				results <- manProbe{nodeID: addr, manifest: m, err: err}
-			}(nodeID)
-		}
-
-		// Collect all replies (full diff, not just quorum).
-		manByNode := make(map[string]*storage.Manifest, len(replicas))
-		errByNode := make(map[string]string)
-
-		for i := 0; i < len(replicas); i++ {
-			res := <-results
-			key := res.nodeID.NodeIDToString()
-			if res.err != nil {
-				errByNode[key] = res.err.Error()
-				continue
-			}
-			manByNode[key] = res.manifest
-		}
-
-		// 3) Build the union of chunk IDs across all available manifests.
-		union := make(map[string]struct{})
-		for _, m := range manByNode {
-			for _, cid := range chunkIDsFromManifest(m) {
-				union[cid] = struct{}{}
+		have := toSet(chunkIDsFromManifest(m))
+		var missing []string
+		for cid := range union {
+			if _, ok := have[cid]; !ok {
+				missing = append(missing, cid)
 			}
 		}
-		unionList := keys(union)
-		sort.Strings(unionList)
-
-		// 4) Compute missing chunks per replica.
-		missingByNode := make(map[string][]string, len(replicas))
-		for _, rp := range replicas {
-			key := rp.NodeID.NodeIDToString()
-			m := manByNode[key]
-			if m == nil {
-				// If manifest missing (error), mark all union chunks as missing.
-				if len(union) > 0 {
-					missingByNode[key] = append([]string(nil), unionList...)
-				} else {
-					missingByNode[key] = nil
-				}
-				continue
-			}
-			have := toSet(chunkIDsFromManifest(m))
-			var missing []string
-			for cid := range union {
-				if _, ok := have[cid]; !ok {
-					missing = append(missing, cid)
-				}
-			}
-			sort.Strings(missing)
-			missingByNode[key] = missing
-		}
-
-		diffs[fileName] = FileChunkDiff{
-			File:           fileName,
-			GlobalChunkIDs: unionList,
-			MissingByNode:  missingByNode,
-			Errors:         errByNode,
-		}
+		sort.Strings(missing)
+		missingByNode[key] = missing
 	}
 
-	// 5) Respond: replica sets + diffs (missing chunks per replica per file).
+	// ---- 5) Respond: replica set + per-replica missing-chunk diff for this file only ----
+	diff := FileChunkDiff{
+		File:           hydfsName,
+		GlobalChunkIDs: unionList,
+		MissingByNode:  missingByNode,
+		Errors:         errByNode,
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(MergeResponse{
-		ReplicaSets: replicaSets,
-		Diffs:       diffs,
+		ReplicaSets: replicaSets,                  // { hydfsName: [...] }
+		Diffs:       map[string]FileChunkDiff{hydfsName: diff},
 	})
 }
 
