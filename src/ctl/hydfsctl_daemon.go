@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -528,11 +529,23 @@ func (c *client) cmdListMemIDs() error {
 		return fmt.Errorf("decode response: %w", err)
 	}
 
-	// print a tidy summary
-	fmt.Println("Ring Members (sorted by Node IDs):")
+	// print a summary
+	fmt.Println("Ring Members (sorted by Ring Token):")
 	if len(out.Nodes) == 0 {
 		fmt.Println("  (no members found)")
 	}
+	for i, m := range out.Nodes {
+		fmt.Printf("  [%d] Node ID: %-20s, IP Address: %s, Token: %d\n", i, generic_utils.ResolveDNSFromIP(m.NodeID.NodeIDToString()), m.NodeID.NodeIDToString(), m.Token)
+	}
+
+	// print a summary
+	fmt.Println("Ring Members (sorted by Node Domain Name):")
+	if len(out.Nodes) == 0 {
+		fmt.Println("  (no members found)")
+	}
+	sort.Slice(out.Nodes, func(i, j int) bool {
+		return generic_utils.ResolveDNSFromIP(out.Nodes[i].NodeID.NodeIDToString()) < generic_utils.ResolveDNSFromIP(out.Nodes[j].NodeID.NodeIDToString())
+	})
 	for i, m := range out.Nodes {
 		fmt.Printf("  [%d] Node ID: %-20s, IP Address: %s, Token: %d\n", i, generic_utils.ResolveDNSFromIP(m.NodeID.NodeIDToString()), m.NodeID.NodeIDToString(), m.Token)
 	}
