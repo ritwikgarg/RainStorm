@@ -40,9 +40,9 @@ fi
 # ---------------------------
 # 2) Ensure repo is current
 # ---------------------------
-TARGET_DIR="/home/mp3"
+TARGET_DIR="/home/mp4"
 REPO_DIR="hydfs-g33"
-REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
+REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/rainstorm-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"
 sudo chmod 777 "$TARGET_DIR"
@@ -62,8 +62,8 @@ git checkout -f main || true
 # ---------------------------
 # 3) Start tmux session for running the main daemon
 # ---------------------------
-TMUX_SESSION="cs-425-shared-mp3"
-TMUX_SOCKET="/tmp/tmux-cs-425-mp3.sock"
+TMUX_SESSION="cs-425-shared-mp4"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp4.sock"
 SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
 
 echo "Killing any prior tmux server (if present)..."
@@ -91,8 +91,8 @@ echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
 # ---------------------------
 # 4) Start tmux session for running the ctl daemon
 # ---------------------------
-TMUX_SESSION="cs-425-shared-mp3-ctl"
-TMUX_SOCKET="/tmp/tmux-cs-425-mp3-ctl.sock"
+TMUX_SESSION="cs-425-shared-mp4-ctl"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp4-ctl.sock"
 SRC_DIR="$TARGET_DIR/$REPO_DIR/src/ctl"
 
 echo "Killing any prior tmux server (if present)..."
