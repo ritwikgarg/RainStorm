@@ -2,8 +2,8 @@ package ring
 
 import (
 	"fmt"
-	nodeid "hydfs-g33/membership/node"
-	generic_utils "hydfs-g33/utils"
+	nodeid "rainstorm-g33/membership/node"
+	generic_utils "rainstorm-g33/utils"
 	"sort"
 )
 

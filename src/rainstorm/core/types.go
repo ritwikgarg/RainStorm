@@ -1,0 +1,62 @@
+package core
+
+import (
+	nodeid "rainstorm-g33/membership/node"
+)
+
+// TaskID uniquely identifies a logical task in the RainStorm pipeline.
+type TaskID struct {
+	Stage int `json:"stage"`
+	Index int `json:"index"`
+}
+
+// WorkerInfo describes a worker VM running the rainstorm daemon.
+type WorkerInfo struct {
+	NodeID nodeid.NodeID `json:"node_id"` // unique node identifier
+}
+
+type TaskStatus string
+
+const (
+	TaskStatusJoined TaskStatus = "JOINED"
+	TaskStatusLeft   TaskStatus = "LEFT"   // graceful leave (e.g., autoscale down)
+	TaskStatusFailed TaskStatus = "FAILED" // unexpected exit
+	VMJoined         TaskStatus = "VM_JOINED"
+	VMLeft           TaskStatus = "VM_LEFT"
+)
+
+type TaskUpdate struct {
+	Task       TaskID     `json:"task"` // used for JOINED/LEFT
+	Status     TaskStatus `json:"status"`
+	WorkerInfo WorkerInfo `json:"worker_info"` // used for VM events
+}
+
+// TupleID uniquely identifies a tuple instance produced by some task.
+type TupleID struct {
+	Stage int    `json:"stage"`
+	Task  int    `json:"task"`
+	Seq   uint64 `json:"seq"` // monotonically increasing sequence number
+}
+
+// Tuple is the unit of data passed between stages.
+type Tuple struct {
+	ID    TupleID `json:"id"`
+	Key   string  `json:"key"`
+	Value []byte  `json:"value"`
+}
+
+// StageConfig describes one stage in the job (operator binary + args).
+type StageConfig struct {
+	Operator string   `json:"operator"` // binary name
+	Args     []string `json:"args"`
+}
+
+// JobConfig is the top-level job description the leader uses.
+type JobConfig struct {
+	Stages        map[int]StageConfig `json:"stages"`
+	ExactlyOnce   bool                `json:"exactly_once"`
+	Autoscale     bool                `json:"autoscale"`
+	InputRate     int                 `json:"input_rate"`
+	LowWatermark  int                 `json:"low_watermark"`
+	HighWatermark int                 `json:"high_watermark"`
+}

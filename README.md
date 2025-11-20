@@ -104,12 +104,12 @@ src/                         # Source code (Go)
 
 ## Getting Started
 
-To get started with hydfs-g33, follow these steps:
+To get started with rainstorm-g33, follow these steps:
 
 ### Clone the Repository
 ```
 git clone <your-repo-url>
-cd hydfs-g33
+cd rainstorm-g33
 ```
 
 ### Installation & Setup
@@ -155,29 +155,29 @@ bash vm_setup.bash start   # Start servers on all VMs
 If the automation scripts were run, the hydfs daemon will already be running on each VM. You can attach to the session (if using tmux):
 
 ```
-sudo tmux -S /tmp/tmux-cs-425-mp3.sock attach-session -t cs-425-shared-mp3
+sudo tmux -S /tmp/tmux-cs-425-mp4.sock attach-session -t cs-425-shared-mp4
 ```
 
 Or run directly:
 
 ```
 --> if introducer:
-    sudo tmux -S /tmp/tmux-cs-425-mp3.sock new-session -d -s cs-425-shared-mp3 "cd /home/mp3/hydfs-g33/src/main && go run main.go -is-introducer"
+    sudo tmux -S /tmp/tmux-cs-425-mp4.sock new-session -d -s cs-425-shared-mp4 "cd /home/mp4/rainstorm-g33/src/main && go run main.go -is-introducer"
 --> else:
-    sudo tmux -S /tmp/tmux-cs-425-mp3.sock new-session -d -s cs-425-shared-mp3 "cd /home/mp3/hydfs-g33/src/main && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
+    sudo tmux -S /tmp/tmux-cs-425-mp4.sock new-session -d -s cs-425-shared-mp4 "cd /home/mp4/rainstorm-g33/src/main && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000"
 ```
 
 ### 3. Hydfs CTL Daemon
 To interact with the hydfs daemon, you can use the hydfsctl daemon located in `src/ctl/hydfsctl_daemon.go`. This tool allows you to send commands and queries to the running hydfs daemon.
 
 ```
-sudo tmux -S /tmp/tmux-cs-425-mp3-ctl.sock attach-session -t cs-425-shared-mp3-ctl
+sudo tmux -S /tmp/tmux-cs-425-mp4-ctl.sock attach-session -t cs-425-shared-mp4-ctl
 ```
 
 Or run directly:
 
 ```
-sudo tmux -S /tmp/tmux-cs-425-mp3-ctl.sock new-session -d -s cs-425-shared-mp3-ctl "cd /home/mp3/hydfs-g33/src/ctl && go run hydfsctl_daemon.go -is-ctl-client"
+sudo tmux -S /tmp/tmux-cs-425-mp4-ctl.sock new-session -d -s cs-425-shared-mp4-ctl "cd /home/mp4/rainstorm-g33/src/ctl && go run hydfsctl_daemon.go -is-ctl-client"
 ```
 
 ### 4. Hydfs Daemon Features

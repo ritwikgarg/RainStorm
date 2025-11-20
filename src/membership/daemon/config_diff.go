@@ -8,7 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"hydfs-g33/config"
+	"rainstorm-g33/config"
 )
 
 const (

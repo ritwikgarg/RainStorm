@@ -3,11 +3,11 @@ package store
 
 import (
 	"fmt"
-	"hydfs-g33/config"
-	nodeid "hydfs-g33/membership/node"
-	colors "hydfs-g33/membership/utils"
-	generic_utils "hydfs-g33/utils"
 	"log"
+	"rainstorm-g33/config"
+	nodeid "rainstorm-g33/membership/node"
+	colors "rainstorm-g33/membership/utils"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,16 +95,7 @@ func New(self nodeid.NodeID, cfg config.Config) *Store {
 func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entryMap := s.entries
-	list = make([]MemberEntry, 0, len(entryMap))
-	for _, entry := range entryMap { // entry is a pointer
-		if entry.ID == s.selfID && entry.State != StateLeft {
-			// Set last uptime for self entry to time.Now() before sending out membership list
-			entry.LastUpdate = time.Now()
-		}
-		list = append(list, *entry) // dereferencing pointer to copy value
-	}
-	return list, s.selfID
+	return s.SnapshotWithoutLock()
 }
 
 func (s *Store) SnapshotWithoutLock() (list []MemberEntry, selfID nodeid.NodeID) {
@@ -212,6 +203,8 @@ func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint
 func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	if entry, ok := s.entries[lookupKey]; ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		delete(s.entries, lookupKey)
 		s.version++
 		log.Print(colors.DarkRed+("Entry deleted: "), *entry, "\n"+colors.Reset)

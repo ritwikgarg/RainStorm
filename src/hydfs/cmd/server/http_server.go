@@ -6,13 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hydfs-g33/config"
-	"hydfs-g33/hydfs/ring"
-	"hydfs-g33/hydfs/routing"
-	"hydfs-g33/hydfs/storage"
-	ids "hydfs-g33/hydfs/utils"
-	nodeid "hydfs-g33/membership/node"
-	generic_utils "hydfs-g33/utils"
 	"io"
 	"log"
 	"mime"
@@ -23,6 +16,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"rainstorm-g33/config"
+	"rainstorm-g33/hydfs/ring"
+	"rainstorm-g33/hydfs/routing"
+	"rainstorm-g33/hydfs/storage"
+	ids "rainstorm-g33/hydfs/utils"
+	nodeid "rainstorm-g33/membership/node"
+	generic_utils "rainstorm-g33/utils"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,9 +30,6 @@ import (
 	"sync/atomic"
 	"time"
 )
-
-// TODO handle seq increment:
-// every time a client makes a create request, increment client.seq atomically and under lock
 
 type HTTPServer struct {
 	FileStore     *storage.FileStore

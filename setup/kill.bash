@@ -6,7 +6,7 @@ TMUX_SOCKET="/tmp/tmux-cs-425-mp4.sock"
 
 echo "=== Killing $TMUX_SESSION tmux session on $(hostname -f 2>/dev/null || hostname) ==="
 
-# Kill just the MP3 session if it exists
+# Kill just the MP4 session if it exists
 if sudo tmux -S "$TMUX_SOCKET" has-session -t "$TMUX_SESSION" 2>/dev/null; then
   echo "Killing tmux session: $TMUX_SESSION (socket: $TMUX_SOCKET)"
   sudo tmux -S "$TMUX_SOCKET" kill-session -t "$TMUX_SESSION" || true

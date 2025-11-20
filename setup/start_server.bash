@@ -41,7 +41,7 @@ fi
 # 2) Ensure repo is current
 # ---------------------------
 TARGET_DIR="/home/mp4"
-REPO_DIR="hydfs-g33"
+REPO_DIR="rainstorm-g33"
 REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/rainstorm-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"

@@ -2,11 +2,11 @@ package main
 
 import (
 	"fmt"
-	"hydfs-g33/config"
-	hydfs_daemon "hydfs-g33/hydfs/cmd/hydfsd"
-	"hydfs-g33/membership/daemon"
-	nodeid "hydfs-g33/membership/node"
-	"hydfs-g33/membership/store"
+	"rainstorm-g33/config"
+	hydfs_daemon "rainstorm-g33/hydfs/cmd/hydfsd"
+	"rainstorm-g33/membership/daemon"
+	nodeid "rainstorm-g33/membership/node"
+	"rainstorm-g33/membership/store"
 	"log"
 	"net"
 	"net/netip"

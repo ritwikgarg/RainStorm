@@ -2,8 +2,8 @@ package storage
 
 import (
 	"fmt"
-	ids "hydfs-g33/hydfs/utils"
-	nodeid "hydfs-g33/membership/node"
+	ids "rainstorm-g33/hydfs/utils"
+	nodeid "rainstorm-g33/membership/node"
 	"io"
 	"os"
 	"path/filepath"

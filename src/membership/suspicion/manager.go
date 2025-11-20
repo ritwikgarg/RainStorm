@@ -1,8 +1,8 @@
 package suspicion
 
 import (
-	"hydfs-g33/membership/protocol/common"
-	"hydfs-g33/membership/store"
+	"rainstorm-g33/membership/protocol/common"
+	"rainstorm-g33/membership/store"
 	"os"
 	"sync"
 	"sync/atomic"

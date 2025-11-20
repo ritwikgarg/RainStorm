@@ -3,11 +3,11 @@ package pingack
 
 import (
 	"fmt"
-	"hydfs-g33/config"
-	"hydfs-g33/membership/protocol/common"
-	"hydfs-g33/membership/store"
-	"hydfs-g33/membership/transport"
-	"hydfs-g33/membership/wire"
+	"rainstorm-g33/config"
+	"rainstorm-g33/membership/protocol/common"
+	"rainstorm-g33/membership/store"
+	"rainstorm-g33/membership/transport"
+	"rainstorm-g33/membership/wire"
 	"log"
 	"math/rand"
 	"net"

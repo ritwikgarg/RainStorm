@@ -2,8 +2,8 @@ package ring
 
 import (
 	"fmt"
-	"hydfs-g33/config"
-	nodeid "hydfs-g33/membership/node"
+	"rainstorm-g33/config"
+	nodeid "rainstorm-g33/membership/node"
 	"io"
 	"log"
 	"net"
