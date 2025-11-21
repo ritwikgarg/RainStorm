@@ -139,7 +139,7 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) error {
 		return err
 	}
 
-	fmt.Printf("[leader] successfully started task %+v on worker %v\n", p.Task, p.Worker.NodeID)
+	log.Printf("[leader] successfully started task %+v on worker %v\n", p.Task, p.Worker.NodeID)
 	return nil
 }
 
