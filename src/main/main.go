@@ -65,6 +65,13 @@ func main() {
 	selfNodeID := generateNodeID(cfg)
 	st := store.New(selfNodeID, cfg)
 
+	// Start Rainstorm Daemon
+	rainstormd, err := rainstorm_daemon.Run(cfg, st, selfNodeID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer rainstormd.Close()
+
 	// Start HyDFS Daemon
 	hydfsd, err := hydfs_daemon.Run(cfg, st, selfNodeID) //TODO: start these in diff goroutines
 	if err != nil {
@@ -78,13 +85,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer memberd.Close()
-
-	// Start Rainstorm Daemon
-	rainstormd, err := rainstorm_daemon.Run(cfg, st, selfNodeID)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer rainstormd.Close()
 
 	// ----------------- Start hydfsctl in a new tmux window -----------------
 	// idStr := selfNodeID.NodeIDToString() // or fmt.Sprintf("%x", selfNodeID)
