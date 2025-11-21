@@ -47,15 +47,15 @@ func (tr *TaskRuntime) Start() error {
 	}
 
 	// Set the full path to the operator binary
-	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
-	log.Printf("[task-runtime] Using operator binary path @: %s\n", pathToBinary)
+	//pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
+	//log.Printf("[task-runtime] Using operator binary path @: %s\n", pathToBinary)
 
 	fmt.Printf("[task-runtime] host=%s about to exec operator=%q args=%v\n",
 		hostname(), tr.req.Operator, tr.req.Args)
 
 	// Build the command
-	//tr.cmd = exec.Command("/home/echo-wrapper", tr.req.Args...)
-	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
+	tr.cmd = exec.Command("/home/echo-wrapper", tr.req.Args...)
+	//tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
 
 	// Pass basic metadata via env vars
 	env := os.Environ()
