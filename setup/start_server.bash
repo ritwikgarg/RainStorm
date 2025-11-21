@@ -108,9 +108,11 @@ echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
 
 
 # ---------------------------
-# 5) Give execution permissions to binaries
+# 5) Give execution permissions to binaries and copy to /home/mp4/binaries
 # ---------------------------
 BINARIES_DIR="$TARGET_DIR/$REPO_DIR/src/rainstorm/binaries"
 echo "Setting execution permissions for binaries in $BINARIES_DIR..."
 sudo chmod +x "$BINARIES_DIR"/* || true
+echo "Copying binaries to /home/mp4/binaries..."
+sudo cp "$BINARIES_DIR"/* /home/mp4/binaries/ || true
 echo "Setup complete."

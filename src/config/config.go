@@ -90,7 +90,7 @@ func Defaults() Config {
 		NStages:            3,
 		NTasksPerStage:     3,
 		RainstormSourceDir: "/rainstorm_file_store",
-		RainstormBinaryDir: "/rainstorm-g33/src/rainstorm/binaries",
+		RainstormBinaryDir: "/binaries",
 		HydfsDestFileName:  "rainstorm_output.txt",
 		JobConfig: types.JobConfig{
 			Stages:       make(map[int]types.StageConfig),
