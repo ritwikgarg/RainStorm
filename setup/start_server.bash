@@ -76,11 +76,11 @@ if [[ "$FQDN" == "fa25-cs425-3301.cs.illinois.edu" ]]; then
   echo "This is the introducer node."
 #   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
   sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run main.go -is-introducer -stage-config-map stage0 source 100 200 stage1 map x2 stage2 sink 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run main.go -is-introducer -stage-config-map stage0 grep-wrapper 100 200 stage1 grep-wrapper x2 stage2 grep-wrapper 2>&1 | tee out.log"
 else
   echo "This is a regular node; connecting to introducer."
   sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 -stage-config-map stage0 source 100 200 stage1 map x2 stage2 sink 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 -stage-config-map stage0 grep-wrapper 100 200 stage1 grep-wrapper x2 stage2 grep-wrapper 2>&1 | tee out.log"
 #   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
 fi
 
