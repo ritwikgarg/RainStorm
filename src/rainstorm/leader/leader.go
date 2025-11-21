@@ -211,8 +211,24 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 
 	stageTasks, ok := l.taskMap[stage]
 	if !ok || len(stageTasks) == 0 {
-		log.Println("No tasks to rebalance for stage", stage)
-		return // nothing to do
+		// Bootstrap case: no tasks assigned yet for this stage to any worker
+		numTasks := l.TasksPerStage[stage]
+		if numTasks <= 0 {
+			log.Println("No tasks configured for stage", stage)
+			return
+		}
+
+		if !ok {
+			stageTasks = make(map[int]core.WorkerInfo, numTasks)
+			l.taskMap[stage] = stageTasks
+		}
+
+		for tIdx := 0; tIdx < numTasks; tIdx++ {
+			stageTasks[tIdx] = newWorker
+		}
+		log.Printf("[leader] assigned %d tasks in stage %d to new worker %v\n",
+			numTasks, stage, newWorker.NodeID)
+		return
 	}
 
 	// workerID -> list of task indices
@@ -502,14 +518,6 @@ func (l *Leader) InitTasks() {
 
 	if len(l.workers) == 0 {
 		log.Println("[leader] initTasks: no workers available, dummy initial assignment")
-		// Initialize taskMap with Nstages and TasksPerStage
-		for stage := 0; stage < l.NStages; stage++ {
-			numTasks := l.TasksPerStage[stage]
-			if numTasks <= 0 {
-				continue
-			}
-			l.taskMap[stage] = make(map[int]core.WorkerInfo, numTasks)
-		}
 		return
 	}
 
