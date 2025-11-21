@@ -2,9 +2,11 @@ package worker
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"rainstorm-g33/rainstorm/core"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 )
 
@@ -40,6 +42,7 @@ func (tr *TaskRuntime) Start() error {
 	defer tr.mu.Unlock()
 
 	if tr.cmd != nil {
+		log.Printf(generic_utils.Red+"[task-runtime] task %+v already started\n"+generic_utils.Reset, tr.req.TaskID)
 		return fmt.Errorf("task runtime already started")
 	}
 
@@ -75,9 +78,9 @@ func (tr *TaskRuntime) Start() error {
 		tr.mu.Unlock()
 
 		if err != nil {
-			fmt.Printf("[task-runtime] task %+v exited with error: %v\n", tr.req.TaskID, err)
+			log.Printf(generic_utils.Red+"[task-runtime] task %+v exited with error: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
 		} else {
-			fmt.Printf("[task-runtime] task %+v exited cleanly\n", tr.req.TaskID)
+			log.Printf("[task-runtime] task %+v exited cleanly\n", tr.req.TaskID)
 		}
 
 		if tr.onExit != nil {
@@ -86,7 +89,7 @@ func (tr *TaskRuntime) Start() error {
 		close(tr.closed)
 	}()
 
-	fmt.Printf("[task-runtime] started task %+v with operator=%s\n", tr.req.TaskID, tr.req.Operator)
+	log.Printf("[task-runtime] started task %+v with operator=%s\n", tr.req.TaskID, tr.req.Operator)
 	return nil
 }
 
@@ -104,6 +107,7 @@ func (tr *TaskRuntime) Stop() error {
 	// TODO: make sure the task dies only affter it has written all outputs on HyDFS
 	// You could implement a more graceful shutdown; for now just kill it.
 	if err := cmd.Process.Kill(); err != nil {
+		log.Printf(generic_utils.Red+"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
 		return fmt.Errorf("failed to kill task process: %w", err)
 	}
 

@@ -1,4 +1,4 @@
-package colors
+package generic_utils
 
 const (
 	Red       = "\033[31m"

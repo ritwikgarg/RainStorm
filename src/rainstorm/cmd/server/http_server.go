@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"rainstorm-g33/rainstorm/core"
 )
@@ -49,7 +50,7 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 
 // Start runs the HTTP server in a blocking fashion.
 func (s *HTTPServer) Start() error {
-	fmt.Printf("[http_server] listening on %s\n", s.httpServer.Addr)
+	log.Printf("[http_server] listening on %s\n", s.httpServer.Addr)
 	return s.httpServer.ListenAndServe()
 }
 
@@ -91,6 +92,8 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	log.Printf("[http_server] handled start_task for task %+v\n", req.TaskID)
+
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -129,6 +132,8 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	log.Printf("[http_server] handled stop_task for task %+v\n", req.TaskID)
+
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -156,6 +161,8 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to handle task_failed: %v", err), http.StatusInternalServerError)
 		return
 	}
+
+	log.Printf("[http_server] handled task_failed for task %+v\n", req.TaskID)
 
 	w.WriteHeader(http.StatusOK)
 }

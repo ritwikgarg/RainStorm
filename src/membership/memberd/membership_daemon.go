@@ -15,8 +15,8 @@ import (
 	"rainstorm-g33/membership/store"
 	"rainstorm-g33/membership/suspicion"
 	"rainstorm-g33/membership/transport"
-	colors "rainstorm-g33/membership/utils"
 	"rainstorm-g33/membership/wire"
+	generic_utils "rainstorm-g33/utils"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,7 +182,7 @@ func (d *MembershipDaemon) onConfigFromWire(dto config.ConfigDTO) {
 	if err != nil || !changed {
 		return
 	}
-	log.Printf(colors.Cyan+"received config change from wire: version %d"+colors.Reset, next.Version)
+	log.Printf(generic_utils.Cyan+"received config change from wire: version %d"+generic_utils.Reset, next.Version)
 	d.applyRuntime(prev, next)
 }
 
@@ -238,7 +238,7 @@ func (d *MembershipDaemon) membershipHTTP(addr string) {
 			return
 		}
 		if changed {
-			log.Printf(colors.Cyan+"received config change from HTTPServer: version %d"+colors.Reset, next.Version)
+			log.Printf(generic_utils.Cyan+"received config change from HTTPServer: version %d"+generic_utils.Reset, next.Version)
 			d.applyRuntime(prev, next)
 		}
 		_ = json.NewEncoder(w).Encode(next)
@@ -366,7 +366,7 @@ func (d *MembershipDaemon) membershipHTTP(addr string) {
 			return
 		}
 		if changed {
-			log.Printf(colors.Cyan+"switch: protocol=%s suspicion=%s -> version %d"+colors.Reset, dto.Mode, s, next.Version)
+			log.Printf(generic_utils.Cyan+"switch: protocol=%s suspicion=%s -> version %d"+generic_utils.Reset, dto.Mode, s, next.Version)
 			d.applyRuntime(prev, next)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -472,7 +472,7 @@ func (d *MembershipDaemon) joinCluster(introducerAddr string) {
 		}
 
 		if changed {
-			log.Printf(colors.Cyan+"received config change from Introducer: version %d"+colors.Reset, next.Version)
+			log.Printf(generic_utils.Cyan+"received config change from Introducer: version %d"+generic_utils.Reset, next.Version)
 			d.applyRuntime(prev, next)
 		}
 

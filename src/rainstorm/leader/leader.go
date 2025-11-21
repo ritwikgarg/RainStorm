@@ -4,12 +4,14 @@ package leader
 import (
 	"context"
 	"fmt"
+	"log"
 	"rainstorm-g33/config"
 	nodeid "rainstorm-g33/membership/node"
 	store "rainstorm-g33/membership/store"
 	"rainstorm-g33/rainstorm/cmd/client"
 	"rainstorm-g33/rainstorm/cmd/server"
 	"rainstorm-g33/rainstorm/core"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 	"sync/atomic"
 )
@@ -95,6 +97,8 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		workersFromMembership[member.ID] = core.WorkerInfo{NodeID: member.ID}
 	}
 
+	log.Printf("[leader] membership changed, updating workers. New workers: %+v\n", workersFromMembership)
+
 	taskUpdates := []core.TaskUpdate{}
 	// Computer a diff between l.workers and workers to find joins/leaves
 	for wid, wInfo := range workersFromMembership {
@@ -119,13 +123,19 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		}
 	}
 
+	log.Printf("[leader] computed %d task updates from membership change\n", len(taskUpdates))
+	// Also print the updates
+	for _, tu := range taskUpdates {
+		log.Printf("[leader] task update: %+v\n", tu)
+	}
+
 	l.workers = workersFromMembership
 	return taskUpdates
 }
 
 // ----------------------- Task failure handling ----------------------
 func (l *Leader) OnTaskFailed(req core.TaskFailedRequest) error {
-	fmt.Printf("[leader] received task_failed: task=%+v worker=%+v reason=%s\n",
+	log.Printf("[leader] received task_failed: task=%+v worker=%+v reason=%s\n",
 		req.TaskID, req.WorkerInfo, req.Reason)
 
 	updates := []core.TaskUpdate{
@@ -138,11 +148,6 @@ func (l *Leader) OnTaskFailed(req core.TaskFailedRequest) error {
 
 	l.ApplyUpdates(updates)
 	return nil
-}
-
-type taskKey struct {
-	Stage int
-	Index int
 }
 
 // ApplyUpdates handles VM join/leave and task join/leave.
@@ -187,7 +192,7 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 	newWorker, ok := l.workers[workerInfo.NodeID]
 	if !ok {
-		fmt.Errorf("worker %s not found in workers map on join", workerInfo.NodeID)
+		log.Print("worker %s not found in workers map on join", workerInfo.NodeID)
 		return
 	}
 
@@ -202,7 +207,7 @@ func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core.WorkerInfo) {
 	stageTasks, ok := l.taskMap[stage]
 	if !ok || len(stageTasks) == 0 {
-		fmt.Println("No tasks to rebalance for stage", stage)
+		log.Println("No tasks to rebalance for stage", stage)
 		return // nothing to do
 	}
 
@@ -238,20 +243,20 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 			}
 		}
 
-		fmt.Println("Rebalance stage", stage, "maxW:", maxW, "maxCount:", maxCount, "minW:", minW, "minCount:", minCount)
+		log.Println("Rebalance stage", stage, "maxW:", maxW, "maxCount:", maxCount, "minW:", minW, "minCount:", minCount)
 
 		if maxCount-minCount <= 1 {
-			fmt.Println("Rebalance now optimal for stage", stage)
+			log.Println("Rebalance now optimal for stage", stage)
 			break
 		}
 		if maxW == newWorker.NodeID {
-			fmt.Println("Max worker is the new worker, stopping rebalance")
+			log.Println("Max worker is the new worker, stopping rebalance")
 			break
 		}
 
 		tasksFromMax := workerTasks[maxW]
 		if len(tasksFromMax) == 0 {
-			fmt.Println("No tasks to move from maxW:", maxW)
+			log.Println("No tasks to move from maxW:", maxW)
 			break
 		}
 
@@ -269,7 +274,7 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 		wInfo, ok := l.workers[wid]
 		if !ok {
 			// worker disappeared mid-rebalance, ignore for now
-			fmt.Println("Worker", wid, "not found during rebalance, skipping")
+			log.Println("Worker", wid, "not found during rebalance, skipping")
 			continue
 		}
 		for _, tIdx := range tasks {
@@ -290,7 +295,7 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 			}
 		}
 		if len(orphanTasks) == 0 {
-			fmt.Println("No orphan tasks found for worker", workerInfo.NodeID)
+			log.Println("No orphan tasks found for worker", workerInfo.NodeID)
 			continue
 		}
 
@@ -329,7 +334,7 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 			}
 			if best == (nodeid.NodeID{}) {
 				// should not happen if there are workers
-				fmt.Println("No suitable worker found to reassign orphaned task", tIdx, "in stage", stage)
+				log.Println("No suitable worker found to reassign orphaned task", tIdx, "in stage", stage)
 				continue
 			}
 			wInfo := l.workers[best]
@@ -348,19 +353,19 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	// Ensure stage map exists
 	if _, ok := l.taskMap[t.Stage]; !ok {
-		fmt.Println("Creating stage map for stage", t.Stage)
+		log.Println("Creating stage map for stage", t.Stage)
 		l.taskMap[t.Stage] = make(map[int]core.WorkerInfo)
 	}
 
 	// If it already exists, do nothing.
 	if _, exists := l.taskMap[t.Stage][t.Index]; exists {
-		fmt.Println("Task", t, "already exists, skipping join")
+		log.Println("Task", t, "already exists, skipping join")
 		return
 	}
 
 	if len(l.workers) == 0 {
 		// No workers available
-		fmt.Println("No workers available to assign task", t)
+		log.Println("No workers available to assign task", t)
 		return
 	}
 
@@ -388,7 +393,7 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	}
 
 	if best == (nodeid.NodeID{}) {
-		fmt.Println("No suitable worker found to assign task", t)
+		log.Println("No suitable worker found to assign task", t)
 		return
 	}
 
@@ -403,14 +408,14 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	stageTasks, ok := l.taskMap[t.Stage]
 	if !ok {
 		// nothing tracked for this stage yet
-		fmt.Println("No tasks tracked for stage", t.Stage)
+		log.Println("No tasks tracked for stage", t.Stage)
 		return nil
 	}
 
 	_, ok = stageTasks[t.Index]
 	if !ok {
 		// no record of this task; nothing to do
-		fmt.Println("No record of task", t, "in stage", t.Stage)
+		log.Println("No record of task", t, "in stage", t.Stage)
 		return nil
 	}
 
@@ -423,7 +428,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	oldSnapshot := l.cloneTaskMapWithoutLock()
 
 	if len(l.workers) == 0 {
-		fmt.Printf("[leader] task %v failed but no workers available\n", t)
+		log.Printf("[leader] task %v failed but no workers available\n", t)
 		return oldSnapshot
 	}
 
@@ -450,7 +455,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	}
 
 	if best == (nodeid.NodeID{}) {
-		fmt.Printf("[leader] no suitable worker found for task %v\n", t)
+		log.Printf("[leader] no suitable worker found for task %v\n", t)
 		return oldSnapshot
 	}
 
@@ -492,7 +497,7 @@ func (l *Leader) InitTasks() {
 	}
 
 	if len(l.workers) == 0 {
-		fmt.Println("[leader] initTasks: no workers available, skipping initial assignment")
+		log.Println("[leader] initTasks: no workers available, skipping initial assignment")
 		return
 	}
 
@@ -571,7 +576,7 @@ func (l *Leader) buildPlan(
 		// look up operator/args from JobConfig for this stage
 		sc, ok := l.JobConfig.Stages[t.Stage]
 		if !ok {
-			fmt.Println("[leader] buildPlan: no stage config found for stage", t.Stage)
+			log.Println("[leader] buildPlan: no stage config found for stage", t.Stage)
 			continue
 		}
 		op := sc.Operator
@@ -633,6 +638,13 @@ func (l *Leader) CallRPCs(
 	if len(plan) == 0 {
 		return
 	}
+
+	// Log the plan
+	log.Printf("[leader] executing plan with %d actions\n", len(plan))
+	for _, action := range plan {
+		log.Printf("[leader] plan action: %+v\n", action)
+	}
+
 	results := l.httpClient.SendPlan(plan)
 
 	// Handle failures: revert the taskMap for actions that failed.
@@ -651,6 +663,11 @@ func (l *Leader) rollbackFailedActions(
 		if res.Err == nil {
 			continue
 		}
+
+		// Log rollback attempt
+		log.Printf(generic_utils.Red+"[leader] rolling back failed action %+v: error=%v\n"+generic_utils.Reset, res.Action, res.Err)
+
+		// Action failed: revert l.taskMap for this task
 		p := res.Action
 		t := p.Task
 
@@ -677,7 +694,7 @@ func (l *Leader) rollbackFailedActions(
 				// Task didn't exist before; remove from map if present.
 				delete(l.taskMap[t.Stage], t.Index)
 			}
-			fmt.Printf("[leader] rollback: start failed for task %+v, restored old mapping\n", t)
+			log.Printf("[leader] rollback: start failed for task %+v, restored old mapping\n", t)
 
 		case client.ActionStop:
 			// Stop failed: revert to old assignment (task still running on old worker).
@@ -686,7 +703,7 @@ func (l *Leader) rollbackFailedActions(
 			} else {
 				delete(l.taskMap[t.Stage], t.Index)
 			}
-			fmt.Printf("[leader] rollback: stop failed for task %+v, restored old mapping\n", t)
+			log.Printf("[leader] rollback: stop failed for task %+v, restored old mapping\n", t)
 		}
 	}
 

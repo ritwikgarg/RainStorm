@@ -2,10 +2,12 @@ package worker
 
 import (
 	"fmt"
+	"log"
 	"rainstorm-g33/config"
 	"rainstorm-g33/rainstorm/cmd/client"
 	"rainstorm-g33/rainstorm/cmd/server"
 	"rainstorm-g33/rainstorm/core"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 )
 
@@ -45,13 +47,14 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 	defer a.mu.Unlock()
 
 	if tr, ok := a.tasks[req.TaskID]; ok {
-		fmt.Printf("[worker-agent] task already exists, restarting: %+v\n", req.TaskID)
+		log.Printf("[worker-agent] task already exists, restarting: %+v\n", req.TaskID)
 		_ = tr.Stop()
 	}
 
 	// Pass a callback so TaskRuntime can notify us on exit.
 	tr := NewTaskRuntime(req, a.handleTaskExit, a.Config.RainstormBinaryDir)
 	if err := tr.Start(); err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent] failed to start task runtime: %v\n"+generic_utils.Reset, err)
 		return fmt.Errorf("failed to start task runtime: %w", err)
 	}
 
@@ -66,11 +69,12 @@ func (a *Agent) StopTask(t core.StopTaskRequest) error {
 
 	tr, ok := a.tasks[t.TaskID]
 	if !ok {
-		fmt.Printf("[worker-agent] StopTask: no such task %+v\n", t)
+		log.Printf(generic_utils.Red+"[worker-agent] StopTask: no such task %+v\n"+generic_utils.Reset, t)
 		return nil
 	}
 
 	if err := tr.Stop(); err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent] failed to stop task runtime: %v\n"+generic_utils.Reset, err)
 		return fmt.Errorf("failed to stop task runtime: %w", err)
 	}
 
@@ -92,10 +96,10 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 
 	if exitErr == nil {
 		// Clean exit; don't need to notify leader since error not raised and response gets sent to leader via the http client.
-		fmt.Printf("[worker-agent] task %+v exited cleanly\n", taskID)
+		log.Printf("[worker-agent] task %+v exited cleanly\n", taskID)
 		return
 	}
 
-	fmt.Printf("[worker-agent] task %+v exited with error: %v, notifying leader\n", taskID, exitErr)
+	log.Printf(generic_utils.Red+"[worker-agent] task %+v exited with error: %v, notifying leader\n"+generic_utils.Reset, taskID, exitErr)
 	go a.httpClient.NotifyLeaderTaskFailed(taskID, a.self, exitErr)
 }

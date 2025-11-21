@@ -2,7 +2,7 @@ package rainstorm_daemon
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"rainstorm-g33/config"
 	nodeid "rainstorm-g33/membership/node"
 	"rainstorm-g33/membership/store"
@@ -32,7 +32,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 	var handlers server.Handlers
 
 	if cfg.IsIntroducer {
-		fmt.Println("Starting leader services...")
+		log.Println("Starting leader services...")
 		newleader = leader.NewLeader(ctx, st, httpClient, cfg)
 
 		handlers = server.Handlers{
@@ -40,7 +40,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 		}
 
 	} else {
-		fmt.Println("Starting worker services...")
+		log.Println("Starting worker services...")
 		newWorkerAgent = agent.NewAgent(cfg.Introducer, core.WorkerInfo{
 			NodeID: selfNodeID,
 		}, httpClient, cfg)
@@ -62,7 +62,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 
 	go func() {
 		if err := httpServer.Start(); err != nil {
-			fmt.Printf("rainstorm HTTP server: %v\n", err)
+			log.Printf("rainstorm HTTP server: %v\n", err)
 		}
 	}()
 
@@ -84,5 +84,5 @@ func (d *RainstormDaemon) Close() {
 	}
 
 	// Optional: flush logs, sync storage state, etc.
-	fmt.Println("rainstorm daemon closed")
+	log.Println("rainstorm daemon closed")
 }
