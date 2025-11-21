@@ -59,6 +59,9 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 	}
 
 	a.tasks[req.TaskID] = tr
+
+	// Log success
+	log.Printf("[worker-agent] started task %+v on worker %v\n", req.TaskID, a.self.NodeID)
 	return nil
 }
 
@@ -79,6 +82,8 @@ func (a *Agent) StopTask(t core.StopTaskRequest) error {
 	}
 
 	delete(a.tasks, t.TaskID)
+	// Log success
+	log.Printf("[worker-agent] stopped task %+v on worker %v\n", t.TaskID, a.self.NodeID)
 	return nil
 }
 
