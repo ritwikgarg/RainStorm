@@ -47,6 +47,8 @@ func (tr *TaskRuntime) Start() error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
+	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
+
 	if tr.cmd != nil {
 		log.Printf(generic_utils.Red+"[task-runtime] task %+v already started\n"+generic_utils.Reset, tr.req.TaskID)
 		return fmt.Errorf("task runtime already started")
