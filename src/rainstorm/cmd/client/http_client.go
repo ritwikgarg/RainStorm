@@ -16,11 +16,11 @@ import (
 )
 
 // ActionType is the type of plan action.
-type ActionType int
+type ActionType string
 
 const (
-	ActionStart ActionType = iota
-	ActionStop
+	ActionStart ActionType = "start"
+	ActionStop  ActionType = "stop"
 )
 
 // PlanAction describes one Start/Stop to perform on a worker.
@@ -93,7 +93,7 @@ func (c *HTTPClient) SendPlan(plan []PlanAction) []ActionResult {
 func (c *HTTPClient) sendStartToWorker(p PlanAction) error {
 	if p.Worker.NodeID.NodeIDToString() == "" {
 		err := fmt.Errorf("worker %v has empty NodeID, cannot start task %+v", p.Worker.NodeID, p.Task)
-		log.Printf(generic_utils.Red+"[leader] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
 		return err
 	}
 
@@ -106,40 +106,40 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) error {
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to marshal StartTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to marshal StartTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
 		return err
 	}
 	url := fmt.Sprintf("%s/worker/start_task", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf("[leader] sending start_task to %s for task %+v\n", url, p.Task)
+	log.Printf(generic_utils.Pink+"[leader-client] sending start_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] http POST %s failed for task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	var respBody core.StartTaskResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to decode StartTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to decode StartTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return err
 	}
 
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("start_task on %s returned %s for task %+v: %s",
 			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
-		log.Printf(generic_utils.Red+"[leader] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
 		return err
 	}
 
-	log.Printf("[leader] successfully started task %+v on worker %v\n", p.Task, p.Worker.NodeID)
+	log.Printf(generic_utils.Pink+"[leader-client] successfully started task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
 	return nil
 }
 
@@ -147,7 +147,7 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) error {
 func (c *HTTPClient) sendStopToWorker(p PlanAction) error {
 	if p.Worker.NodeID.NodeIDToString() == "" {
 		err := fmt.Errorf("worker %v has empty NodeID, cannot stop task %+v", p.Worker.NodeID, p.Task)
-		log.Printf(generic_utils.Red+"[leader] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
 		return err
 	}
 
@@ -155,40 +155,40 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) error {
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to marshal StopTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to marshal StopTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
 		return err
 	}
 	url := fmt.Sprintf("%s/worker/stop_task", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf("[leader] sending stop_task to %s for task %+v\n", url, p.Task)
+	log.Printf(generic_utils.Pink+"[leader-client] sending stop_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader] http POST %s failed for stop task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for stop task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	var respBody core.StopTaskResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[leader] failed to decode StopTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[leader-client] failed to decode StopTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return err
 	}
 
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("stop_task on %s returned %s for task %+v: %s",
 			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
-		fmt.Println("[leader]", err)
+		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
 		return err
 	}
 
-	log.Printf("[leader] successfully stopped task %+v on worker %v\n", p.Task, p.Worker.NodeID)
+	log.Printf(generic_utils.Pink+"[leader-client] successfully stopped task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
 	return nil
 }
 
@@ -202,12 +202,12 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent] failed to marshal TaskFailedRequest: %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal TaskFailedRequest: %v\n"+generic_utils.Reset, err)
 		return
 	}
 
 	if c.Config.Introducer == "" {
-		log.Printf(generic_utils.Red+"[worker-agent] leaderAddr is empty, cannot notify failure for %+v\n"+generic_utils.Reset, taskID)
+		log.Printf(generic_utils.Red+"[worker-agent-client] leaderAddr is empty, cannot notify failure for %+v\n"+generic_utils.Reset, taskID)
 		return
 	}
 
@@ -215,7 +215,7 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 	// We get a domain name and not an IP address here.
 	introducerCName := strings.Split(c.Config.Introducer, ":")[0]
 	if introducerCName == "" {
-		log.Printf(generic_utils.Red+"[worker-agent] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
 		return
 	}
 
@@ -223,17 +223,17 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 
 	url := fmt.Sprintf("%s/leader/task_failed", leaderEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf("[leader] sending task_failed to %s for task %+v\n", url, taskID)
+	log.Printf(generic_utils.Pink+"[worker-agent-client] sending task_failed to %s for task %+v\n"+generic_utils.Reset, url, taskID)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent] http POST %s failed for task_failed %+v: %v\n"+generic_utils.Reset, url, taskID, err)
+		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for task_failed %+v: %v\n"+generic_utils.Reset, url, taskID, err)
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Printf(generic_utils.Red+"[worker-agent] task_failed request to %s returned %s for task %+v\n"+generic_utils.Reset,
+		log.Printf(generic_utils.Red+"[worker-agent-client] task_failed request to %s returned %s for task %+v\n"+generic_utils.Reset,
 			leaderEndpoint, resp.Status, taskID)
 	}
 }

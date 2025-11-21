@@ -97,7 +97,13 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		workersFromMembership[member.ID] = core.WorkerInfo{NodeID: member.ID}
 	}
 
-	log.Printf("[leader] membership changed, updating workers. New workers: %+v\n", workersFromMembership)
+	log.Printf("[leader] membership changed, updating workers.\n")
+	// Print only new workers
+	for wid, wInfo := range workersFromMembership {
+		if _, exists := l.workers[wid]; !exists {
+			log.Printf("[leader] new worker joined: %+v\n\n", wInfo)
+		}
+	}
 
 	taskUpdates := []core.TaskUpdate{}
 	// Computer a diff between l.workers and workers to find joins/leaves
@@ -123,11 +129,12 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		}
 	}
 
-	log.Printf("[leader] computed %d task updates from membership change\n", len(taskUpdates))
+	log.Printf(generic_utils.Maroon+"\n[leader] computed %d task updates from membership change\n", len(taskUpdates))
 	// Also print the updates
 	for _, tu := range taskUpdates {
 		log.Printf("[leader] task update: %+v\n", tu)
 	}
+	log.Println()
 
 	l.workers = workersFromMembership
 	return taskUpdates
@@ -181,6 +188,15 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	newTaskMap := l.cloneTaskMapWithoutLock()
 
 	l.mu.Unlock()
+
+	// Log task map after updates
+	log.Printf(generic_utils.Maroon + "\n[leader] taskMap after applying updates:\n" + generic_utils.Reset)
+	for stage, tasks := range newTaskMap {
+		log.Printf("[leader] stage %d:\n", stage)
+		for taskID, workerInfo := range tasks {
+			log.Printf("  Task: %d, Worker: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
+		}
+	}
 
 	l.CallRPCs(oldTaskMap, newTaskMap)
 }
@@ -260,7 +276,7 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 			}
 		}
 
-		log.Println("Rebalance stage", stage, "maxW:", maxW, "maxCount:", maxCount, "minW:", minW, "minCount:", minCount)
+		log.Println("Rebalance stage", stage, "maxW:", generic_utils.ResolveDNSFromIP(maxW.NodeIDToString()), "maxCount:", maxCount, "minW:", generic_utils.ResolveDNSFromIP(minW.NodeIDToString()), "minCount:", minCount)
 
 		if maxCount-minCount <= 1 {
 			log.Println("Rebalance now optimal for stage", stage)
@@ -273,7 +289,7 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 
 		tasksFromMax := workerTasks[maxW]
 		if len(tasksFromMax) == 0 {
-			log.Println("No tasks to move from maxW:", maxW)
+			log.Println("No tasks to move from maxW:", generic_utils.ResolveDNSFromIP(maxW.NodeIDToString()))
 			break
 		}
 
@@ -291,7 +307,7 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 		wInfo, ok := l.workers[wid]
 		if !ok {
 			// worker disappeared mid-rebalance, ignore for now
-			log.Println("Worker", wid, "not found during rebalance, skipping")
+			log.Println("Worker", generic_utils.ResolveDNSFromIP(wid.NodeIDToString()), "not found during rebalance, skipping")
 			continue
 		}
 		for _, tIdx := range tasks {
@@ -302,6 +318,11 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 
 	// Log taskMap
 	log.Printf("taskMap after rebalance for stage %d: %+v\n", stage, l.taskMap[stage])
+	// Print all workers for this stage and their tasks
+	for wid, tasks := range workerTasks {
+		log.Printf("Worker %s has tasks %v in stage %d\n", generic_utils.ResolveDNSFromIP(wid.NodeIDToString()), tasks, stage)
+	}
+	log.Println()
 }
 
 // handleWorkerLeaveWithoutLock assumes l.mu is held.
@@ -660,9 +681,18 @@ func (l *Leader) CallRPCs(
 	}
 
 	// Log the plan
-	log.Printf("[leader] executing plan with %d actions\n", len(plan))
+	log.Printf(generic_utils.Maroon+"[leader] executing plan with %d actions\n"+generic_utils.Reset, len(plan))
 	for _, action := range plan {
-		log.Printf("[leader] plan action: %+v\n", action)
+		log.Printf("[leader] plan action: \n")
+		// Print action details
+		log.Printf("  Worker: %s\n", generic_utils.ResolveDNSFromIP(action.Worker.NodeID.NodeIDToString()))
+		log.Printf("  Task: %+v\n", action.Task)
+		log.Printf("  Action: %v\n", action.Action)
+		if action.Action == client.ActionStart {
+			log.Printf("  Operator: %s\n", action.Operator)
+			log.Printf("  Args: %v\n", action.Args)
+			log.Printf("  LogPath: %s\n", action.LogPath)
+		}
 	}
 
 	results := l.httpClient.SendPlan(plan)

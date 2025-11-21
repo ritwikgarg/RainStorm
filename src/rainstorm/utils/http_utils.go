@@ -15,14 +15,14 @@ import (
 func ResolveReplicaEndpoint(rp nodeid.NodeID, config config.Config) (string, error) {
 
 	replicaEndpoint := rp.EP.EndpointToString()
-	fmt.Println("Resolving replica endpoint for:", replicaEndpoint)
+	// fmt.Println("Resolving replica endpoint for:", replicaEndpoint)
 
 	host, _, err := net.SplitHostPort(replicaEndpoint)
 	if err != nil {
 		log.Printf("invalid replica endpoint %q: %v", replicaEndpoint, err)
 		return "", err
 	}
-	fmt.Println("Host extracted:", host)
+	// fmt.Println("Host extracted:", host)
 
 	if config.Env == "dev" {
 		port := rp.EP.Port
@@ -45,7 +45,7 @@ func ResolveReplicaEndpoint(rp nodeid.NodeID, config config.Config) (string, err
 		replicaEndpoint = fmt.Sprintf("%s%s", host, config.RainstormHTTP)
 	}
 
-	log.Printf("Resolved replica endpoint to: %s", replicaEndpoint)
+	// log.Printf("Resolved replica endpoint to: %s", replicaEndpoint)
 
 	return replicaEndpoint, nil
 }
