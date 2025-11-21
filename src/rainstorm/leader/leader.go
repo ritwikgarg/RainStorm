@@ -192,7 +192,7 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 	newWorker, ok := l.workers[workerInfo.NodeID]
 	if !ok {
-		log.Print("worker %s not found in workers map on join", workerInfo.NodeID)
+		log.Printf("worker %s not found in workers map on join", workerInfo.NodeID.NodeIDToString())
 		return
 	}
 

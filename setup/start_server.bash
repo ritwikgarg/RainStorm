@@ -105,3 +105,12 @@ sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
 
 echo "Tmux session '$TMUX_SESSION' created."
 echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
+
+
+# ---------------------------
+# 5) Give execution permissions to binaries
+# ---------------------------
+BINARIES_DIR="$TARGET_DIR/$REPO_DIR/src/rainstorm/binaries"
+echo "Setting execution permissions for binaries in $BINARIES_DIR..."
+sudo chmod +x "$BINARIES_DIR"/* || true
+echo "Setup complete."
