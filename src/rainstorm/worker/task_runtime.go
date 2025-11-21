@@ -47,8 +47,6 @@ func (tr *TaskRuntime) Start() error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
-	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
-
 	if tr.cmd != nil {
 		log.Printf(generic_utils.Red+"[task-runtime] task %+v already started\n"+generic_utils.Reset, tr.req.TaskID)
 		return fmt.Errorf("task runtime already started")
@@ -63,6 +61,8 @@ func (tr *TaskRuntime) Start() error {
 	// Build the command
 	//tr.cmd = exec.Command("/home/mp4/echo-wrapper", tr.req.Args...)
 	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
+
+	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
 
 	// FIX #2 — Create pipes
 	stdin, err := tr.cmd.StdinPipe()
