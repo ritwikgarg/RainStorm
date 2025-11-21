@@ -88,9 +88,10 @@ func (tr *TaskRuntime) Start() error {
 	//tr.cmd.Stderr = os.Stderr
 
 	if err := tr.cmd.Start(); err != nil {
-		log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
 		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
 	}
+
+	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
 
 	// ---- READER GOROUTINE ----
 	go tr.stdoutReaderLoop()
