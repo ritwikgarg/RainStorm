@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"rainstorm-g33/rainstorm/core"
+	generic_utils "rainstorm-g33/utils"
 )
 
 // Handlers are callbacks invoked when HTTP requests arrive.
@@ -61,9 +62,6 @@ func (s *HTTPServer) Shutdown(ctx context.Context) error {
 
 func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 
-	// Log request
-	log.Printf("[http_server] received start_task request: %+v\n", r)
-
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -75,6 +73,8 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
 		return
 	}
+	// Log request
+	log.Printf(generic_utils.Cyan+"\n[http_server] received start_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStart == nil {
 		http.Error(w, "no start handler configured", http.StatusInternalServerError)
@@ -96,7 +96,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf("[http_server] handled start_task for task %+v\n", req.TaskID)
+	log.Printf(generic_utils.Cyan+"\n[http_server] handled start_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -104,8 +104,6 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
-	// Log request
-	log.Printf("[http_server] received stop_task request: %+v\n", r)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -118,6 +116,9 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
 		return
 	}
+
+	// Log request
+	log.Printf(generic_utils.Cyan+"\n[http_server] received stop_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStop == nil {
 		http.Error(w, "no stop handler configured", http.StatusInternalServerError)
@@ -139,7 +140,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf("[http_server] handled stop_task for task %+v\n", req.TaskID)
+	log.Printf(generic_utils.Cyan+"\n[http_server] handled stop_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -147,8 +148,6 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
-	// Log request
-	log.Printf("[http_server] received task_failed request: %+v\n", r)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -161,6 +160,8 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
 		return
 	}
+	// Log request
+	log.Printf(generic_utils.Cyan+"\n[http_server] received task_failed request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnTaskFailed == nil {
 		http.Error(w, "no task_failed handler configured", http.StatusInternalServerError)
@@ -172,7 +173,7 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("[http_server] handled task_failed for task %+v\n", req.TaskID)
+	log.Printf(generic_utils.Cyan+"\n[http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	w.WriteHeader(http.StatusOK)
 }

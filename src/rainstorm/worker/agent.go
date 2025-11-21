@@ -47,7 +47,7 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 	defer a.mu.Unlock()
 
 	if tr, ok := a.tasks[req.TaskID]; ok {
-		log.Printf("[worker-agent] task already exists, restarting: %+v\n", req.TaskID)
+		log.Printf(generic_utils.Blue+"\n[worker-agent] task already exists, restarting: %+v\n\n"+generic_utils.Reset, req.TaskID)
 		_ = tr.Stop()
 	}
 
@@ -61,7 +61,7 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 	a.tasks[req.TaskID] = tr
 
 	// Log success
-	log.Printf("[worker-agent] started task %+v on worker %v\n", req.TaskID, a.self.NodeID)
+	log.Printf(generic_utils.Blue+"\n[worker-agent] started task %+v on worker %v\n\n"+generic_utils.Reset, req.TaskID, a.self.NodeID)
 	return nil
 }
 
@@ -83,7 +83,7 @@ func (a *Agent) StopTask(t core.StopTaskRequest) error {
 
 	delete(a.tasks, t.TaskID)
 	// Log success
-	log.Printf("[worker-agent] stopped task %+v on worker %v\n", t.TaskID, a.self.NodeID)
+	log.Printf(generic_utils.Blue+"\n[worker-agent] stopped task %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
 	return nil
 }
 
@@ -101,7 +101,7 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 
 	if exitErr == nil {
 		// Clean exit; don't need to notify leader since error not raised and response gets sent to leader via the http client.
-		log.Printf("[worker-agent] task %+v exited cleanly\n", taskID)
+		log.Printf(generic_utils.Blue+"[worker-agent] task %+v exited cleanly\n"+generic_utils.Reset, taskID)
 		return
 	}
 

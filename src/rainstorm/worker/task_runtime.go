@@ -54,9 +54,8 @@ func (tr *TaskRuntime) Start() error {
 
 	// Set the full path to the operator binary
 	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
-	log.Printf("[task-runtime] Using operator binary: %s\n", pathToBinary)
 
-	fmt.Printf("[task-runtime] host=%s about to exec operator=%q args=%v\n",
+	fmt.Printf(generic_utils.Green+"\n[task-runtime] host=%s about to exec operator=%q args=%v\n\n"+generic_utils.Reset,
 		hostname(), tr.req.Operator, tr.req.Args)
 
 	// Build the command
@@ -109,7 +108,7 @@ func (tr *TaskRuntime) Start() error {
 		if err != nil {
 			log.Printf(generic_utils.Red+"[task-runtime] task %+v exited with error: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
 		} else {
-			log.Printf("[task-runtime] task %+v exited cleanly\n", tr.req.TaskID)
+			log.Printf(generic_utils.Green+"[task-runtime] task %+v exited cleanly\n"+generic_utils.Reset, tr.req.TaskID)
 		}
 
 		if tr.onExit != nil {
@@ -118,7 +117,7 @@ func (tr *TaskRuntime) Start() error {
 		close(tr.closed)
 	}()
 
-	log.Printf("[task-runtime] started task %+v with operator=%s\n", tr.req.TaskID, tr.req.Operator)
+	log.Printf(generic_utils.Green+"\n[task-runtime] started task %+v with operator=%s\n\n"+generic_utils.Reset, tr.req.TaskID, tr.req.Operator)
 	return nil
 }
 
