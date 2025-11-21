@@ -53,14 +53,14 @@ func (tr *TaskRuntime) Start() error {
 	}
 
 	// Set the full path to the operator binary
-	//pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
+	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
 
 	log.Printf(generic_utils.Green+"[task-runtime] host=%s about to exec operator=%q args=%v\n\n"+generic_utils.Reset,
 		hostname(), tr.req.Operator, tr.req.Args)
 
 	// Build the command
-	tr.cmd = exec.Command("/home/echo-wrapper", tr.req.Args...)
-	//tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
+	//tr.cmd = exec.Command("/home/echo-wrapper", tr.req.Args...)
+	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
 
 	// FIX #2 — Create pipes
 	stdin, err := tr.cmd.StdinPipe()
