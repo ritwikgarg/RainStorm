@@ -205,6 +205,10 @@ func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 // rebalanceStageOnWorkerJoinWithoutLock adjusts assignments for one stage only.
 // It only moves tasks from existing workers to newWorker until counts are balanced (max-min <= 1).
 func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core.WorkerInfo) {
+
+	// Log taskMap
+	log.Printf("taskMap before rebalance for stage %d: %+v\n", stage, l.taskMap)
+
 	stageTasks, ok := l.taskMap[stage]
 	if !ok || len(stageTasks) == 0 {
 		log.Println("No tasks to rebalance for stage", stage)
