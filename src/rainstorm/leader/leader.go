@@ -129,7 +129,7 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		}
 	}
 
-	log.Printf(generic_utils.Maroon+"\n[leader] computed %d task updates from membership change\n", len(taskUpdates))
+	log.Printf(generic_utils.Yellow+"[leader] computed %d task updates from membership change\n"+generic_utils.Reset, len(taskUpdates))
 	// Also print the updates
 	for _, tu := range taskUpdates {
 		log.Printf("[leader] task update: %+v\n", tu)
@@ -190,7 +190,7 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	l.mu.Unlock()
 
 	// Log task map after updates
-	log.Printf(generic_utils.Maroon + "\n[leader] taskMap after applying updates:\n" + generic_utils.Reset)
+	log.Printf(generic_utils.Yellow + "\n[leader] taskMap after applying updates:\n" + generic_utils.Reset)
 	for stage, tasks := range newTaskMap {
 		log.Printf("[leader] stage %d:\n", stage)
 		for taskID, workerInfo := range tasks {
@@ -681,9 +681,9 @@ func (l *Leader) CallRPCs(
 	}
 
 	// Log the plan
-	log.Printf(generic_utils.Maroon+"[leader] executing plan with %d actions\n"+generic_utils.Reset, len(plan))
+	log.Printf(generic_utils.Yellow+"[leader] executing plan with %d actions\n"+generic_utils.Reset, len(plan))
 	for _, action := range plan {
-		log.Printf("[leader] plan action: \n")
+		log.Printf(generic_utils.Yellow + "[leader] plan action: \n" + generic_utils.Reset)
 		// Print action details
 		log.Printf("  Worker: %s\n", generic_utils.ResolveDNSFromIP(action.Worker.NodeID.NodeIDToString()))
 		log.Printf("  Task: %+v\n", action.Task)
@@ -693,6 +693,7 @@ func (l *Leader) CallRPCs(
 			log.Printf("  Args: %v\n", action.Args)
 			log.Printf("  LogPath: %s\n", action.LogPath)
 		}
+		log.Println()
 	}
 
 	results := l.httpClient.SendPlan(plan)
