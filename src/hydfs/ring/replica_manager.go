@@ -2,13 +2,13 @@ package ring
 
 import (
 	"fmt"
-	"rainstorm-g33/config"
-	nodeid "rainstorm-g33/membership/node"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"rainstorm-g33/config"
+	nodeid "rainstorm-g33/membership/node"
 	"sort"
 	"strconv"
 	"sync/atomic"
@@ -73,8 +73,8 @@ func (rm *ReplicaManager) ReconcileLocal(self Node, oldRing, newRing *Ring) Loca
 
 	joined, left := diffRings(oldRing, newRing)
 
-	fmt.Printf("Joined nodes: %v\n", joined)
-	fmt.Printf("Left nodes: %v\n", left)
+	log.Printf("Joined nodes: %v\n", joined)
+	log.Printf("Left nodes: %v\n", left)
 
 	// JOINs (computed on NEW ring)
 	for _, joinedNode := range joined {
@@ -97,7 +97,7 @@ func (rm *ReplicaManager) localPlanJoin(lp *LocalPlan, self Node, newRing *Ring,
 		return
 	}
 
-	fmt.Print("Calculating join plan for node: ", joinedNode.NodeID.NodeIDToString(), "\n")
+	log.Print("Calculating join plan for node: ", joinedNode.NodeID.NodeIDToString(), "\n")
 
 	// Special case: if newRing has <= RF nodes, only the node with smallest timestamp
 	// pushes full data to the new node.
@@ -324,8 +324,8 @@ func (rm *ReplicaManager) ExecuteLocal(mover *HTTPMover, lp LocalPlan) error {
 
 	//stop timer
 	elapsed := time.Since(start) // get elapsed time
-	fmt.Println("Re-replication time:", elapsed)
-	fmt.Println("Total bytes sent:", totalBytesSent)
+	log.Println("Re-replication time:", elapsed)
+	log.Println("Total bytes sent:", totalBytesSent)
 
 	return nil
 }
@@ -420,14 +420,14 @@ func (r *Ring) indexOfToken(tok uint64) int {
 func (m *HTTPMover) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
 
 	replicaEndpoint := rp.EP.EndpointToString()
-	fmt.Println("Resolving replica endpoint for:", replicaEndpoint)
+	log.Println("Resolving replica endpoint for:", replicaEndpoint)
 
 	host, _, err := net.SplitHostPort(replicaEndpoint)
 	if err != nil {
 		log.Printf("invalid replica endpoint %q: %v", replicaEndpoint, err)
 		return "", err
 	}
-	fmt.Println("Host extracted:", host)
+	log.Println("Host extracted:", host)
 
 	if m.Config.Env == "dev" {
 		port := rp.EP.Port
@@ -442,7 +442,7 @@ func (m *HTTPMover) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
 		diff := port - uint16(bindPort)
 
 		hydfsHTTPPort, _ := strconv.Atoi(m.Config.HydfsHTTP[1:]) // skip leading ':'
-		fmt.Println("Calculated hydfsHTTPPort:", hydfsHTTPPort)
+		log.Println("Calculated hydfsHTTPPort:", hydfsHTTPPort)
 
 		replicaEndpoint = fmt.Sprintf("%s:%d", host, hydfsHTTPPort+int(diff))
 	} else {
@@ -450,7 +450,7 @@ func (m *HTTPMover) resolveReplicaEndpoint(rp nodeid.NodeID) (string, error) {
 		replicaEndpoint = fmt.Sprintf("%s%s", host, m.Config.HydfsHTTP)
 	}
 
-	fmt.Println("Resolved replica endpoint to:", replicaEndpoint)
+	log.Println("Resolved replica endpoint to:", replicaEndpoint)
 
 	return replicaEndpoint, nil
 }
