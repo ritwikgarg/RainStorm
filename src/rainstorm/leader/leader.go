@@ -497,7 +497,13 @@ func (l *Leader) InitTasks() {
 	}
 
 	if len(l.workers) == 0 {
-		log.Println("[leader] initTasks: no workers available, skipping initial assignment")
+		log.Println("[leader] initTasks: no workers available, dummy initial assignment")
+		// Initialize taskMap with Nstages and TasksPerStage
+		for stage := 0; stage < l.NStages; stage++ {
+			for task := 0; task < l.TasksPerStage[stage]; task++ {
+				l.taskMap[stage][task] = core.WorkerInfo{}
+			}
+		}
 		return
 	}
 
