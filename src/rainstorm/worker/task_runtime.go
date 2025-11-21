@@ -55,7 +55,7 @@ func (tr *TaskRuntime) Start() error {
 	// Set the full path to the operator binary
 	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
 
-	fmt.Printf(generic_utils.Green+"[task-runtime] host=%s about to exec operator=%q args=%v\n\n"+generic_utils.Reset,
+	log.Printf(generic_utils.Green+"[task-runtime] host=%s about to exec operator=%q args=%v\n\n"+generic_utils.Reset,
 		hostname(), tr.req.Operator, tr.req.Args)
 
 	// Build the command

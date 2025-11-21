@@ -74,7 +74,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"\n[http_server] received start_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[http_server] received start_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStart == nil {
 		http.Error(w, "no start handler configured", http.StatusInternalServerError)
@@ -96,7 +96,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf(generic_utils.Cyan+"\n[http_server] handled start_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[http_server] handled start_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -118,7 +118,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log request
-	log.Printf(generic_utils.Cyan+"\n[http_server] received stop_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[http_server] received stop_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStop == nil {
 		http.Error(w, "no stop handler configured", http.StatusInternalServerError)
@@ -140,7 +140,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf(generic_utils.Cyan+"\n[http_server] handled stop_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[http_server] handled stop_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -161,7 +161,7 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"\n[http_server] received task_failed request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[http_server] received task_failed request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnTaskFailed == nil {
 		http.Error(w, "no task_failed handler configured", http.StatusInternalServerError)
@@ -173,7 +173,7 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"\n[http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	w.WriteHeader(http.StatusOK)
 }
