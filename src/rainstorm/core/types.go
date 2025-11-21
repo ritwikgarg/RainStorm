@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	nodeid "rainstorm-g33/membership/node"
 )
 
@@ -43,6 +44,10 @@ type Tuple struct {
 	ID    TupleID `json:"id"`
 	Key   string  `json:"key"`
 	Value []byte  `json:"value"`
+}
+
+func (t Tuple) String() string {
+	return fmt.Sprintf("Tuple{ID: %+v, Key: %q, ValueLen: %d}", t.ID, t.Key, len(t.Value))
 }
 
 // StageConfig describes one stage in the job (operator binary + args).

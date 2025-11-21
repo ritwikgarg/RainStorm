@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -19,6 +21,10 @@ type TaskRuntime struct {
 	closed    chan struct{}
 	stopping  bool
 	binaryDir string
+
+	//change
+	stdinPipe  io.WriteCloser
+	stdoutPipe io.ReadCloser
 
 	// onExit is called when the process exits:
 	// onExit(taskID, exitErr, wasStopping)
@@ -48,7 +54,7 @@ func (tr *TaskRuntime) Start() error {
 
 	// Set the full path to the operator binary
 	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
-	log.Printf("[task-runtime] Using operator binary path @: %s\n", pathToBinary)
+	log.Printf("[task-runtime] Using operator binary: %s\n", pathToBinary)
 
 	fmt.Printf("[task-runtime] host=%s about to exec operator=%q args=%v\n",
 		hostname(), tr.req.Operator, tr.req.Args)
@@ -56,6 +62,18 @@ func (tr *TaskRuntime) Start() error {
 	// Build the command
 	//tr.cmd = exec.Command("/home/mp4/echo-wrapper", tr.req.Args...)
 	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
+
+	// FIX #2 — Create pipes
+	stdin, err := tr.cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("failed to open stdin pipe: %w", err)
+	}
+	stdout, err := tr.cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("failed to open stdout pipe: %w", err)
+	}
+	tr.stdinPipe = stdin
+	tr.stdoutPipe = stdout
 
 	// Pass basic metadata via env vars
 	env := os.Environ()
@@ -66,13 +84,19 @@ func (tr *TaskRuntime) Start() error {
 	)
 	tr.cmd.Env = env
 
-	// Inherit stdout/stderr
-	tr.cmd.Stdout = os.Stdout
-	tr.cmd.Stderr = os.Stderr
+	//// Inherit stdout/stderr
+	//tr.cmd.Stdout = os.Stdout
+	//tr.cmd.Stderr = os.Stderr
 
 	if err := tr.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
 	}
+
+	// ---- READER GOROUTINE ----
+	go tr.stdoutReaderLoop()
+
+	// ---- WRITER GOROUTINE ----
+	go tr.stdinWriterLoop()
 
 	// Goroutine to wait for exit
 	go func() {
@@ -96,6 +120,37 @@ func (tr *TaskRuntime) Start() error {
 
 	log.Printf("[task-runtime] started task %+v with operator=%s\n", tr.req.TaskID, tr.req.Operator)
 	return nil
+}
+
+// -------------------------
+// READ LOOP (operator stdout)
+// -------------------------
+func (tr *TaskRuntime) stdoutReaderLoop() {
+	reader := bufio.NewScanner(tr.stdoutPipe)
+
+	for reader.Scan() {
+		line := reader.Text()
+		fmt.Printf("[operator-output] %s\n", line)
+		// TODO: send the line to the next stage/operator
+	}
+
+	if err := reader.Err(); err != nil {
+		log.Printf("stdout read error: %v", err)
+	}
+}
+
+// -------------------------
+// WRITE LOOP (send tuples to operator)
+// -------------------------
+func (tr *TaskRuntime) stdinWriterLoop() {
+	for tuple := range tr.input {
+		s := tuple.String() + "\n"
+		_, err := tr.stdinPipe.Write([]byte(s))
+		if err != nil {
+			log.Printf("stdin write failed: %v", err)
+			return
+		}
+	}
 }
 
 // Stop requests the task to stop and waits for it.
