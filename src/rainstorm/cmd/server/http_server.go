@@ -60,6 +60,10 @@ func (s *HTTPServer) Shutdown(ctx context.Context) error {
 }
 
 func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
+
+	// Log request
+	log.Printf("[http_server] received start_task request: %+v\n", r)
+
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -100,6 +104,9 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
+	// Log request
+	log.Printf("[http_server] received stop_task request: %+v\n", r)
+
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -140,6 +147,9 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
+	// Log request
+	log.Printf("[http_server] received task_failed request: %+v\n", r)
+
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
