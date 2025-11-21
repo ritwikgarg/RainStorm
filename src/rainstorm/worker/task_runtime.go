@@ -49,6 +49,9 @@ func (tr *TaskRuntime) Start() error {
 	// Set the full path to the operator binary
 	pathToBinary := fmt.Sprintf("%s/%s", tr.binaryDir, tr.req.Operator)
 
+	fmt.Printf("[task-runtime] host=%s about to exec operator=%q args=%v\n",
+		hostname(), tr.req.Operator, tr.req.Args)
+
 	// Build the command
 	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
 
@@ -128,4 +131,12 @@ func (tr *TaskRuntime) Deliver(t core.Tuple) error {
 		// You may choose to block here for backpressure instead of dropping.
 		return fmt.Errorf("input channel full for task %+v", tr.req.TaskID)
 	}
+}
+
+func hostname() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return "unknown-host"
+	}
+	return h
 }
