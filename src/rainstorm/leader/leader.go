@@ -500,9 +500,11 @@ func (l *Leader) InitTasks() {
 		log.Println("[leader] initTasks: no workers available, dummy initial assignment")
 		// Initialize taskMap with Nstages and TasksPerStage
 		for stage := 0; stage < l.NStages; stage++ {
-			for task := 0; task < l.TasksPerStage[stage]; task++ {
-				l.taskMap[stage][task] = core.WorkerInfo{}
+			numTasks := l.TasksPerStage[stage]
+			if numTasks <= 0 {
+				continue
 			}
+			l.taskMap[stage] = make(map[int]core.WorkerInfo, numTasks)
 		}
 		return
 	}
