@@ -3,6 +3,7 @@ package ring
 import (
 	"context"
 	"fmt"
+	"log"
 	ascii_ring "rainstorm-g33/hydfs/utils"
 	ids "rainstorm-g33/hydfs/utils"
 	nodeid "rainstorm-g33/membership/node"
@@ -76,7 +77,7 @@ func (m *Manager) UpdateRingFromMembership(list []store.MemberEntry, selfID node
 	httpMover := m.mover // read the mover under the same lock
 	m.mu.Unlock()
 
-	fmt.Printf("[ring] updated: %d nodes\n", newRing.Len())
+	log.Printf("[ring] updated: %d nodes\n", newRing.Len())
 
 	// Pretty print ring
 	nodeIPs := make([]string, 0, newRing.Len())
@@ -101,18 +102,18 @@ func (m *Manager) UpdateRingFromMembership(list []store.MemberEntry, selfID node
 
 	// Log the plan so you can see what would happen
 	for _, p := range localPlan.Pushes {
-		fmt.Printf("[rebalance] PUSH  %s -> %s  range %s  (%s)\n",
+		log.Printf("[rebalance] PUSH  %s -> %s  range %s  (%s)\n",
 			p.From.NodeID.NodeIDToString(), p.To.NodeID.NodeIDToString(), p.Range, p.Note)
 	}
 	for _, g := range localPlan.GCs {
-		fmt.Printf("[rebalance] GC    on %s      range %s  (%s)\n",
+		log.Printf("[rebalance] GC    on %s      range %s  (%s)\n",
 			g.On.NodeID.NodeIDToString(), g.Range, g.Note)
 	}
 
 	// If a mover is installed, execute the plan now (pushes -> GCs).
 	if httpMover != nil {
 		if err := rm.ExecuteLocal(httpMover, localPlan); err != nil {
-			fmt.Printf("[rebalance] error: %v\n", err)
+			log.Printf("[rebalance] error: %v\n", err)
 		}
 	}
 }

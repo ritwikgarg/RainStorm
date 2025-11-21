@@ -2,6 +2,7 @@ package ring
 
 import (
 	"fmt"
+	"log"
 	nodeid "rainstorm-g33/membership/node"
 	generic_utils "rainstorm-g33/utils"
 	"sort"
@@ -46,7 +47,7 @@ func (r *Ring) Nodes() []Node {
 // Successors returns the first k successors after token (wraps around).
 func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 	n := len(r.nodes)
-	fmt.Println("Ring Successors called with token:", token, "ReplicationFactor:", ReplicationFactor, "n:", n)
+	log.Println("Ring Successors called with token:", token, "ReplicationFactor:", ReplicationFactor, "n:", n)
 	if n == 0 || ReplicationFactor <= 0 {
 		return nil
 	}
@@ -66,8 +67,8 @@ func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 	for j := 0; j < ReplicationFactor; j++ {
 		out = append(out, r.nodes[(i+j)%n])
 	}
-	fmt.Println("Secondary replica found at:", out[1], "->", generic_utils.ResolveDNSFromIP(out[1].NodeID.NodeIDToString()))
-	fmt.Println("Tertiary replica found at:", out[2], "->", generic_utils.ResolveDNSFromIP(out[2].NodeID.NodeIDToString()))
-	fmt.Println("Successors returned:", out)
+	log.Println("Secondary replica found at:", out[1], "->", generic_utils.ResolveDNSFromIP(out[1].NodeID.NodeIDToString()))
+	log.Println("Tertiary replica found at:", out[2], "->", generic_utils.ResolveDNSFromIP(out[2].NodeID.NodeIDToString()))
+	log.Println("Successors returned:", out)
 	return out
 }
