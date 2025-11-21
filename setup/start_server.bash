@@ -89,6 +89,19 @@ echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
 
 
 # ---------------------------
+# 3.5) Give execution permissions to binaries and copy to /home/mp4/binaries
+# ---------------------------
+BINARIES_DIR="$TARGET_DIR/$REPO_DIR/src/rainstorm/binaries"
+echo "Setting execution permissions for binaries in $BINARIES_DIR..."
+sudo chmod +x "$BINARIES_DIR"/* || true
+# Create destination directory if it doesn't exist
+sudo mkdir -p /home/mp4/binaries
+echo "Copying binaries to /home/mp4/binaries..."
+sudo cp "$BINARIES_DIR"/* /home/mp4/binaries/ || true
+echo "Setup complete."
+
+
+# ---------------------------
 # 4) Start tmux session for running the ctl daemon
 # ---------------------------
 TMUX_SESSION="cs-425-shared-mp4-ctl"
@@ -107,14 +120,3 @@ echo "Tmux session '$TMUX_SESSION' created."
 echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
 
 
-# ---------------------------
-# 5) Give execution permissions to binaries and copy to /home/mp4/binaries
-# ---------------------------
-BINARIES_DIR="$TARGET_DIR/$REPO_DIR/src/rainstorm/binaries"
-echo "Setting execution permissions for binaries in $BINARIES_DIR..."
-sudo chmod +x "$BINARIES_DIR"/* || true
-# Create destination directory if it doesn't exist
-sudo mkdir -p /home/mp4/binaries
-echo "Copying binaries to /home/mp4/binaries..."
-sudo cp "$BINARIES_DIR"/* /home/mp4/binaries/ || true
-echo "Setup complete."
