@@ -206,9 +206,6 @@ func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 // It only moves tasks from existing workers to newWorker until counts are balanced (max-min <= 1).
 func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core.WorkerInfo) {
 
-	// Log taskMap
-	log.Printf("taskMap before rebalance for stage %d: %+v\n", stage, l.taskMap)
-
 	stageTasks, ok := l.taskMap[stage]
 	if !ok || len(stageTasks) == 0 {
 		// Bootstrap case: no tasks assigned yet for this stage to any worker
@@ -302,6 +299,9 @@ func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core
 		}
 	}
 	l.taskMap[stage] = stageTasks // update the task map for this stage
+
+	// Log taskMap
+	log.Printf("taskMap after rebalance for stage %d: %+v\n", stage, l.taskMap[stage])
 }
 
 // handleWorkerLeaveWithoutLock assumes l.mu is held.

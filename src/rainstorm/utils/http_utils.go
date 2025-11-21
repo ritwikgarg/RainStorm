@@ -36,16 +36,16 @@ func ResolveReplicaEndpoint(rp nodeid.NodeID, config config.Config) (string, err
 
 		diff := port - uint16(bindPort)
 
-		hydfsHTTPPort, _ := strconv.Atoi(config.RainstormHTTP[1:]) // skip leading ':'
-		fmt.Println("Calculated hydfsHTTPPort:", hydfsHTTPPort)
+		rainstormHTTPPort, _ := strconv.Atoi(config.RainstormHTTP[1:]) // skip leading ':'
+		fmt.Println("Calculated rainstormHTTPPort:", rainstormHTTPPort)
 
-		replicaEndpoint = fmt.Sprintf("%s:%d", host, hydfsHTTPPort+int(diff))
+		replicaEndpoint = fmt.Sprintf("%s:%d", host, rainstormHTTPPort+int(diff))
 	} else {
 		// assuming config.RainstormHTTP already includes :port or prefix
 		replicaEndpoint = fmt.Sprintf("%s%s", host, config.RainstormHTTP)
 	}
 
-	fmt.Println("Resolved replica endpoint to:", replicaEndpoint)
+	log.Printf("Resolved replica endpoint to: %s", replicaEndpoint)
 
 	return replicaEndpoint, nil
 }

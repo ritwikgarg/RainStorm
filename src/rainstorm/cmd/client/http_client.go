@@ -40,9 +40,10 @@ type HTTPClient struct {
 }
 
 // NewHTTPClient creates a new HTTPClient with a default underlying http.Client.
-func NewHTTPClient() *HTTPClient {
+func NewHTTPClient(cfg config.Config) *HTTPClient {
 	return &HTTPClient{
 		httpClient: &http.Client{},
+		Config:     cfg,
 	}
 }
 

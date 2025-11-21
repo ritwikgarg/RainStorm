@@ -25,7 +25,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 
 	// Context for background services (ring manager, shutdown)
 	ctx, cancel := context.WithCancel(context.Background())
-	httpClient := client.NewHTTPClient()
+	httpClient := client.NewHTTPClient(cfg)
 
 	var newleader *leader.Leader
 	var newWorkerAgent *agent.Agent
