@@ -62,8 +62,6 @@ func (tr *TaskRuntime) Start() error {
 	//tr.cmd = exec.Command("/home/mp4/echo-wrapper", tr.req.Args...)
 	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
 
-	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
-
 	// FIX #2 — Create pipes
 	stdin, err := tr.cmd.StdinPipe()
 	if err != nil {
@@ -90,6 +88,7 @@ func (tr *TaskRuntime) Start() error {
 	//tr.cmd.Stderr = os.Stderr
 
 	if err := tr.cmd.Start(); err != nil {
+		log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
 		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
 	}
 
