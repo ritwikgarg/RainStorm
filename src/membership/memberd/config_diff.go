@@ -1,5 +1,5 @@
 // daemon/config_diff.go
-package daemon
+package membership_daemon
 
 import (
 	"fmt"

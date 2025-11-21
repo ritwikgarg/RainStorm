@@ -3,14 +3,15 @@ package core
 
 // StartTaskRequest is sent from leader -> worker daemon to start a task process.
 type StartTaskRequest struct {
-	Task     TaskID   `json:"task"`
+	TaskID   TaskID   `json:"task"`
 	Operator string   `json:"operator"`
 	Args     []string `json:"args"`
+	LogPath  string   `json:"log_path"` // HyDFS log file for exactly-once
 }
 
 // StopTaskRequest is sent from leader -> worker daemon to stop a task process.
 type StopTaskRequest struct {
-	Task TaskID `json:"task"`
+	TaskID TaskID `json:"task"`
 }
 
 // StopTaskResponse is the worker's reply.
@@ -32,7 +33,7 @@ type UpdateRoutingRequest struct {
 
 // TaskFailedRequest is sent from worker daemon -> leader when a task exits.
 type TaskFailedRequest struct {
-	WorkerID string `json:"worker_id"`
-	Task     TaskID `json:"task"`
-	Reason   string `json:"reason"`
+	WorkerInfo WorkerInfo `json:"worker_info"`
+	TaskID     TaskID     `json:"task"`
+	Reason     string     `json:"reason"`
 }

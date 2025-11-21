@@ -1,0 +1,101 @@
+package worker
+
+import (
+	"fmt"
+	"rainstorm-g33/config"
+	"rainstorm-g33/rainstorm/cmd/client"
+	"rainstorm-g33/rainstorm/cmd/server"
+	"rainstorm-g33/rainstorm/core"
+	"sync"
+)
+
+// Agent owns all local task runtimes on this worker VM.
+// It knows how to start/stop tasks and reports failures to the leader
+type Agent struct {
+	mu         sync.Mutex
+	tasks      map[core.TaskID]*TaskRuntime
+	leaderAddr string          // domain name for leader HTTP server
+	self       core.WorkerInfo // this worker's identity (NodeID, Addr)
+	httpClient *client.HTTPClient
+	Handlers   server.Handlers
+	Config     config.Config
+}
+
+// NewAgent constructs an Agent with a leader address and self WorkerInfo.
+func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPClient, config config.Config) *Agent {
+	a := &Agent{
+		tasks:      make(map[core.TaskID]*TaskRuntime),
+		leaderAddr: leaderAddr,
+		self:       self,
+		httpClient: httpClient,
+		Config:     config,
+	}
+
+	a.Handlers = server.Handlers{
+		OnStart: a.StartTask,
+		OnStop:  a.StopTask,
+	}
+
+	return a
+}
+
+// StartTask creates (or restarts) a TaskRuntime and starts it.
+func (a *Agent) StartTask(req core.StartTaskRequest) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if tr, ok := a.tasks[req.TaskID]; ok {
+		fmt.Printf("[worker-agent] task already exists, restarting: %+v\n", req.TaskID)
+		_ = tr.Stop()
+	}
+
+	// Pass a callback so TaskRuntime can notify us on exit.
+	tr := NewTaskRuntime(req, a.handleTaskExit, a.Config.RainstormBinaryDir)
+	if err := tr.Start(); err != nil {
+		return fmt.Errorf("failed to start task runtime: %w", err)
+	}
+
+	a.tasks[req.TaskID] = tr
+	return nil
+}
+
+// StopTask stops a TaskRuntime and removes it from the map.
+func (a *Agent) StopTask(t core.StopTaskRequest) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	tr, ok := a.tasks[t.TaskID]
+	if !ok {
+		fmt.Printf("[worker-agent] StopTask: no such task %+v\n", t)
+		return nil
+	}
+
+	if err := tr.Stop(); err != nil {
+		return fmt.Errorf("failed to stop task runtime: %w", err)
+	}
+
+	delete(a.tasks, t.TaskID)
+	return nil
+}
+
+// handleTaskExit is called by TaskRuntime when the underlying process exits.
+// If exitErr is non-nil and the exit was not intentional, we notify the leader.
+func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bool) {
+	a.mu.Lock()
+	delete(a.tasks, taskID)
+	a.mu.Unlock()
+
+	if wasStopping {
+		// This was a deliberate Stop(); don't treat as failure.
+		return
+	}
+
+	if exitErr == nil {
+		// Clean exit; don't need to notify leader since error not raised and response gets sent to leader via the http client.
+		fmt.Printf("[worker-agent] task %+v exited cleanly\n", taskID)
+		return
+	}
+
+	fmt.Printf("[worker-agent] task %+v exited with error: %v, notifying leader\n", taskID, exitErr)
+	go a.httpClient.NotifyLeaderTaskFailed(taskID, a.self, exitErr)
+}

@@ -1,8 +1,12 @@
-package daemon
+package membership_daemon
 
 import (
 	"encoding/json"
 	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
 	"rainstorm-g33/config"
 	nodeid "rainstorm-g33/membership/node"
 	"rainstorm-g33/membership/protocol/common"
@@ -13,17 +17,13 @@ import (
 	"rainstorm-g33/membership/transport"
 	colors "rainstorm-g33/membership/utils"
 	"rainstorm-g33/membership/wire"
-	"log"
-	"net"
-	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-type Daemon struct { //TODO: rename to MembershipDaemon
+type MembershipDaemon struct {
 	st  *store.Store
 	net *transport.UDP
 
@@ -37,14 +37,14 @@ type Daemon struct { //TODO: rename to MembershipDaemon
 	cfgMu sync.RWMutex // central lock for live config
 }
 
-func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Daemon, error) {
+func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*MembershipDaemon, error) {
 
 	udp, err := transport.Listen(cfg.BindAddr)
 	if err != nil {
 		return nil, err
 	}
 
-	d := &Daemon{
+	d := &MembershipDaemon{
 		st:       st,
 		net:      udp,
 		cfg:      cfg,
@@ -83,7 +83,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Daemon,
 	return d, nil
 }
 
-func (d *Daemon) startProtocol(cfg config.Config) {
+func (d *MembershipDaemon) startProtocol(cfg config.Config) {
 	switch cfg.Mode {
 	case config.ModePingAck:
 		d.stopGossip()
@@ -106,14 +106,14 @@ func (d *Daemon) startProtocol(cfg config.Config) {
 	d.mode.Store(cfg.Mode)
 }
 
-func (d *Daemon) stopPingAck() {
+func (d *MembershipDaemon) stopPingAck() {
 	if d.loopPA != nil {
 		d.loopPA.Close()
 		d.loopPA = nil
 	}
 }
 
-func (d *Daemon) stopGossip() {
+func (d *MembershipDaemon) stopGossip() {
 	if d.loopGo != nil {
 		d.loopGo.Close()
 		d.loopGo = nil
@@ -122,7 +122,7 @@ func (d *Daemon) stopGossip() {
 
 // applyRuntime pushes updated knobs into running components and restarts loops if the mode changed.
 // It also refreshes each loop's cached ConfigDTO so the next normal send carries the latest config.
-func (d *Daemon) applyRuntime(prev, next config.Config) {
+func (d *MembershipDaemon) applyRuntime(prev, next config.Config) {
 
 	// Log the diff first
 	logConfigDiff(prev, next)
@@ -172,7 +172,7 @@ func (d *Daemon) applyRuntime(prev, next config.Config) {
 
 // onConfigFromWire is called by loops when a message with Cfg arrives.
 // Treat it as a remote update: apply only if Version is strictly newer.
-func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
+func (d *MembershipDaemon) onConfigFromWire(dto config.ConfigDTO) {
 	d.cfgMu.Lock()
 	prev := d.cfg
 	changed, err := d.cfg.ApplyRemote(dto) // requires dto.Version and > current.Version
@@ -186,7 +186,7 @@ func (d *Daemon) onConfigFromWire(dto config.ConfigDTO) {
 	d.applyRuntime(prev, next)
 }
 
-func (d *Daemon) membershipHTTP(addr string) {
+func (d *MembershipDaemon) membershipHTTP(addr string) {
 
 	type apiMember struct {
 		ID          string `json:"id"`
@@ -383,7 +383,7 @@ func (d *Daemon) membershipHTTP(addr string) {
 }
 
 // introducer TCP server loop which accepts join requests
-func (d *Daemon) startIntroducerServer(addr string) {
+func (d *MembershipDaemon) startIntroducerServer(addr string) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatalf("failed to listen as introducer: %v", err)
@@ -402,7 +402,7 @@ func (d *Daemon) startIntroducerServer(addr string) {
 	}()
 }
 
-func (d *Daemon) handleJoin(conn net.Conn) {
+func (d *MembershipDaemon) handleJoin(conn net.Conn) {
 	defer conn.Close()
 
 	var req wire.JoinRequest
@@ -431,7 +431,7 @@ func (d *Daemon) handleJoin(conn net.Conn) {
 }
 
 // joiner node TCP client loop which connects to introducer and sends join request
-func (d *Daemon) joinCluster(introducerAddr string) {
+func (d *MembershipDaemon) joinCluster(introducerAddr string) {
 	for {
 		conn, err := net.Dial("tcp", introducerAddr)
 		if err != nil {
@@ -485,7 +485,7 @@ func (d *Daemon) joinCluster(introducerAddr string) {
 	}
 }
 
-func (d *Daemon) Close() {
+func (d *MembershipDaemon) Close() {
 	d.stopPingAck()
 	d.stopGossip()
 	if d.sm != nil {
@@ -494,6 +494,7 @@ func (d *Daemon) Close() {
 	if d.net != nil {
 		_ = d.net.Close()
 	}
+	fmt.Println("membership daemon closed")
 }
 
 func loadConfig(path string) (config.ConfigDTO, error) {

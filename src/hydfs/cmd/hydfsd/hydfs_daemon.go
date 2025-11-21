@@ -132,5 +132,5 @@ func (d *HyDFSDaemon) Close() {
 	}
 
 	// Optional: flush logs, sync storage state, etc.
-	fmt.Println("daemon closed")
+	fmt.Println("hydfs daemon closed")
 }

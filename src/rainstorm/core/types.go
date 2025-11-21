@@ -26,7 +26,7 @@ const (
 )
 
 type TaskUpdate struct {
-	Task       TaskID     `json:"task"` // used for JOINED/LEFT
+	TaskID     TaskID     `json:"task"` // used for JOINED/LEFT
 	Status     TaskStatus `json:"status"`
 	WorkerInfo WorkerInfo `json:"worker_info"` // used for VM events
 }

@@ -2,16 +2,17 @@ package main
 
 import (
 	"fmt"
-	"rainstorm-g33/config"
-	hydfs_daemon "rainstorm-g33/hydfs/cmd/hydfsd"
-	"rainstorm-g33/membership/daemon"
-	nodeid "rainstorm-g33/membership/node"
-	"rainstorm-g33/membership/store"
 	"log"
 	"net"
 	"net/netip"
 	"os"
 	"os/signal"
+	"rainstorm-g33/config"
+	hydfs_daemon "rainstorm-g33/hydfs/cmd/hydfsd"
+	membership_daemon "rainstorm-g33/membership/memberd"
+	nodeid "rainstorm-g33/membership/node"
+	"rainstorm-g33/membership/store"
+	rainstorm_daemon "rainstorm-g33/rainstorm/cmd/rainstormd"
 	"strings"
 	"syscall"
 )
@@ -72,11 +73,18 @@ func main() {
 	defer hydfsd.Close()
 
 	// Start Membership Daemon
-	d, err := daemon.Run(cfg, st, selfNodeID)
+	memberd, err := membership_daemon.Run(cfg, st, selfNodeID)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer d.Close()
+	defer memberd.Close()
+
+	// Start Rainstorm Daemon
+	rainstormd, err := rainstorm_daemon.Run(cfg, st, selfNodeID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer rainstormd.Close()
 
 	// ----------------- Start hydfsctl in a new tmux window -----------------
 	// idStr := selfNodeID.NodeIDToString() // or fmt.Sprintf("%x", selfNodeID)

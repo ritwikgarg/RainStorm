@@ -28,6 +28,7 @@ type Config struct {
 	NStages            int             `json:"n_stages"`             // number of stages in the dataflow
 	NTasksPerStage     int             `json:"n_tasks_per_stage"`    // number of tasks per stage
 	RainstormSourceDir string          `json:"rainstorm_source_dir"` // directory for rainstorm source files
+	RainstormBinaryDir string          `json:"rainstorm_binary_dir"` // directory for rainstorm operator binaries
 	HydfsDestFileName  string          `json:"hydfs_dest_file_name"` // destination filename in hydfs for rainstorm output
 	JobConfig          types.JobConfig `json:"job_config"`           // full job config
 
@@ -89,6 +90,7 @@ func Defaults() Config {
 		NStages:            3,
 		NTasksPerStage:     3,
 		RainstormSourceDir: "/rainstorm_file_store",
+		RainstormBinaryDir: "/rainstorm-g33/src/rainstorm/binaries",
 		HydfsDestFileName:  "rainstorm_output.txt",
 		JobConfig: types.JobConfig{
 			Stages:       make(map[int]types.StageConfig),
@@ -224,6 +226,7 @@ func LoadFromFlags() (Config, error) {
 		})
 
 	flag.StringVar(&def.RainstormSourceDir, "rainstorm-source-dir", def.RainstormSourceDir, "directory for rainstorm source files")
+	flag.StringVar(&def.RainstormBinaryDir, "rainstorm-binary-dir", def.RainstormBinaryDir, "directory for rainstorm operator binaries")
 	flag.StringVar(&def.HydfsDestFileName, "hydfs-dest-file-name", def.HydfsDestFileName, "destination filename in hydfs for rainstorm output")
 	flag.BoolVar(&def.JobConfig.ExactlyOnce, "exactly-once", def.JobConfig.ExactlyOnce, "whether to use exactly-once processing")
 	flag.BoolVar(&def.JobConfig.Autoscale, "autoscale", def.JobConfig.Autoscale, "whether to enable autoscaling")
@@ -263,12 +266,14 @@ func LoadFromFlags() (Config, error) {
 	if def.Env == "dev" {
 		def.SelfAddr = "127.0.0.1" + def.BindAddr
 		def.RainstormSourceDir = "../" + def.BindAddr[1:] + def.RainstormSourceDir
+		def.RainstormBinaryDir = "../" + def.BindAddr[1:] + def.RainstormBinaryDir
 		def.HydfsFileDir = "../" + def.BindAddr[1:] + def.HydfsFileDir
 		def.LocalFileDir = "../" + def.BindAddr[1:] + def.LocalFileDir
 	} else {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
 		def.RainstormSourceDir = "/home/mp4" + def.RainstormSourceDir
+		def.RainstormBinaryDir = "/home/mp4" + def.RainstormBinaryDir
 		def.HydfsFileDir = "/home/mp4" + def.HydfsFileDir
 		def.LocalFileDir = "/home/mp4" + def.LocalFileDir
 		def.DatasetDir = "/home/mp4" + def.DatasetDir

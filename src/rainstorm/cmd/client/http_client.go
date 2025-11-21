@@ -1,2 +1,236 @@
+// rainstorm/client/http_client.go
 package client
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"rainstorm-g33/config"
+	"rainstorm-g33/rainstorm/core"
+	http_utils "rainstorm-g33/rainstorm/utils"
+	"strings"
+	"sync"
+)
+
+// ActionType is the type of plan action.
+type ActionType int
+
+const (
+	ActionStart ActionType = iota
+	ActionStop
+)
+
+// PlanAction describes one Start/Stop to perform on a worker.
+type PlanAction struct {
+	Worker   core.WorkerInfo
+	Task     core.TaskID
+	Action   ActionType
+	Operator string   // binary name/path to run on worker (for starts)
+	Args     []string // operator args (for starts)
+	LogPath  string   // HyDFS log path (for starts)
+}
+
+// HTTPClient wraps an http.Client and knows how to send Start/Stop RPCs.
+type HTTPClient struct {
+	httpClient *http.Client
+	Config     config.Config
+}
+
+// NewHTTPClient creates a new HTTPClient with a default underlying http.Client.
+func NewHTTPClient() *HTTPClient {
+	return &HTTPClient{
+		httpClient: &http.Client{},
+	}
+}
+
+// SendPlan executes the given plan: each Start/Stop is sent in its own goroutine.
+type ActionResult struct {
+	Action PlanAction
+	Err    error
+}
+
+// SendPlan executes the given plan: each Start/Stop is sent in its own goroutine.
+// It waits for all to finish and returns a result per action.
+func (c *HTTPClient) SendPlan(plan []PlanAction) []ActionResult {
+	results := make([]ActionResult, 0, len(plan))
+	if len(plan) == 0 {
+		return results
+	}
+
+	ch := make(chan ActionResult, len(plan))
+	var wg sync.WaitGroup
+
+	for _, step := range plan {
+		step := step // capture loop var
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			switch step.Action {
+			case ActionStart:
+				err = c.sendStartToWorker(step)
+			case ActionStop:
+				err = c.sendStopToWorker(step)
+			}
+			ch <- ActionResult{Action: step, Err: err}
+		}()
+	}
+
+	wg.Wait()
+	close(ch)
+
+	for res := range ch {
+		results = append(results, res)
+	}
+	return results
+}
+
+// sendStart builds a StartTaskRequest and POSTs it to /start_task on the worker.
+func (c *HTTPClient) sendStartToWorker(p PlanAction) error {
+	if p.Worker.NodeID.NodeIDToString() == "" {
+		err := fmt.Errorf("worker %v has empty NodeID, cannot start task %+v", p.Worker.NodeID, p.Task)
+		fmt.Println("[leader]", err)
+		return err
+	}
+
+	req := core.StartTaskRequest{
+		TaskID:   p.Task,
+		Operator: p.Operator,
+		Args:     p.Args,
+		LogPath:  p.LogPath,
+	}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		fmt.Printf("[leader] failed to marshal StartTaskRequest for %+v: %v\n", p.Task, err)
+		return err
+	}
+
+	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
+	if err != nil {
+		fmt.Printf("[leader] failed to resolve endpoint for worker %v: %v\n", p.Worker.NodeID, err)
+		return err
+	}
+	url := fmt.Sprintf("%s/worker/start_task", workerEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	fmt.Println("[leader] sending start_task to", url, "for task", p.Task)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		fmt.Printf("[leader] http POST %s failed for task %+v: %v\n", url, p.Task, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	var respBody core.StartTaskResponse
+	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
+		fmt.Printf("[leader] failed to decode StartTaskResponse for %+v: %v\n", p.Task, err)
+		return err
+	}
+
+	if resp.StatusCode != http.StatusOK || !respBody.OK {
+		err := fmt.Errorf("start_task on %s returned %s for task %+v: %s",
+			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
+		fmt.Println("[leader]", err)
+		return err
+	}
+
+	fmt.Printf("[leader] successfully started task %+v on worker %v\n", p.Task, p.Worker.NodeID)
+	return nil
+}
+
+// sendStop builds a StopTaskRequest and POSTs it to /stop_task on the worker.
+func (c *HTTPClient) sendStopToWorker(p PlanAction) error {
+	if p.Worker.NodeID.NodeIDToString() == "" {
+		err := fmt.Errorf("worker %v has empty NodeID, cannot stop task %+v", p.Worker.NodeID, p.Task)
+		fmt.Println("[leader]", err)
+		return err
+	}
+
+	req := core.StopTaskRequest{TaskID: p.Task}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		fmt.Printf("[leader] failed to marshal StopTaskRequest for %+v: %v\n", p.Task, err)
+		return err
+	}
+
+	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
+	if err != nil {
+		fmt.Printf("[leader] failed to resolve endpoint for worker %v: %v\n", p.Worker.NodeID, err)
+		return err
+	}
+	url := fmt.Sprintf("%s/worker/stop_task", workerEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	fmt.Println("[leader] sending stop_task to", url, "for task", p.Task)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		fmt.Printf("[leader] http POST %s failed for stop task %+v: %v\n", url, p.Task, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	var respBody core.StopTaskResponse
+	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
+		fmt.Printf("[leader] failed to decode StopTaskResponse for %+v: %v\n", p.Task, err)
+		return err
+	}
+
+	if resp.StatusCode != http.StatusOK || !respBody.OK {
+		err := fmt.Errorf("stop_task on %s returned %s for task %+v: %s",
+			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
+		fmt.Println("[leader]", err)
+		return err
+	}
+
+	fmt.Printf("[leader] successfully stopped task %+v on worker %v\n", p.Task, p.Worker.NodeID)
+	return nil
+}
+
+// notifyLeaderTaskFailed sends a TaskFailedRequest to the leader's /task_failed endpoint.
+func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.WorkerInfo, exitErr error) {
+	req := core.TaskFailedRequest{
+		TaskID:     taskID,
+		WorkerInfo: workerInfo,
+		Reason:     exitErr.Error(),
+	}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		fmt.Printf("[worker-agent] failed to marshal TaskFailedRequest: %v\n", err)
+		return
+	}
+
+	if c.Config.Introducer == "" {
+		fmt.Printf("[worker-agent] leaderAddr is empty, cannot notify failure for %+v\n", taskID)
+		return
+	}
+
+	// Split c.Config.Introducer on :, and change the port to Rainstorm HTTP port
+	// We get a domain name and not an IP address here.
+	introducerCName := strings.Split(c.Config.Introducer, ":")[0]
+	if introducerCName == "" {
+		fmt.Printf("[worker-agent] failed to split Introducer address %s: %v\n", c.Config.Introducer, err)
+		return
+	}
+
+	leaderEndpoint := introducerCName + c.Config.RainstormHTTP
+
+	url := fmt.Sprintf("%s/leader/task_failed", leaderEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	fmt.Println("[leader] sending task_failed to", url, "for task", taskID)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		fmt.Printf("[worker-agent] http POST %s failed for task_failed %+v: %v\n", url, taskID, err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Printf("[worker-agent] task_failed request to %s returned %s for task %+v\n",
+			leaderEndpoint, resp.Status, taskID)
+	}
+}

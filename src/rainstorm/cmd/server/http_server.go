@@ -1,1 +1,161 @@
+// rainstorm/server/http_server.go
 package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"rainstorm-g33/rainstorm/core"
+)
+
+// Handlers are callbacks invoked when HTTP requests arrive.
+type Handlers struct {
+	// For workers: implement OnStart, OnStop.
+	OnStart func(core.StartTaskRequest) error
+	OnStop  func(core.StopTaskRequest) error
+
+	// For leader: implement OnTaskFailed.
+	OnTaskFailed func(core.TaskFailedRequest) error
+}
+
+// Server wraps an http.Server and exposes /start_task, /stop_task, /task_failed.
+type HTTPServer struct {
+	httpServer *http.Server
+	handlers   Handlers
+}
+
+// NewServer creates an HTTP server listening on addr (e.g. ":15000") and
+// forwarding /start_task, /stop_task, /task_failed to handlers.
+func NewServer(addr string, h Handlers) *HTTPServer {
+	mux := http.NewServeMux()
+	s := &HTTPServer{
+		httpServer: &http.Server{
+			Addr:    addr,
+			Handler: mux,
+		},
+		handlers: h,
+	}
+
+	// ---- Leader -> Worker endpoints ----
+	mux.HandleFunc("POST /worker/start_task", s.handleStartTask)
+	mux.HandleFunc("POST /worker/stop_task", s.handleStopTask)
+
+	// ---- Worker -> Leader endpoints ----
+	mux.HandleFunc("POST /leader/task_failed", s.handleTaskFailed)
+
+	return s
+}
+
+// Start runs the HTTP server in a blocking fashion.
+func (s *HTTPServer) Start() error {
+	fmt.Printf("[http_server] listening on %s\n", s.httpServer.Addr)
+	return s.httpServer.ListenAndServe()
+}
+
+// Shutdown gracefully shuts down the HTTP server.
+func (s *HTTPServer) Shutdown(ctx context.Context) error {
+	return s.httpServer.Shutdown(ctx)
+}
+
+func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.StartTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if s.handlers.OnStart == nil {
+		http.Error(w, "no start handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	// Prepare a StartTaskResponse to send back to the leader
+	var resp core.StartTaskResponse
+
+	if err := s.handlers.OnStart(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to start task: %v", err), http.StatusInternalServerError)
+		resp = core.StartTaskResponse{
+			OK:  false,
+			Err: err.Error(),
+		}
+	} else {
+		resp = core.StartTaskResponse{
+			OK: true,
+		}
+	}
+
+	// Send the response to leader
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.StopTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if s.handlers.OnStop == nil {
+		http.Error(w, "no stop handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	// Prepare a StopTaskResponse to send back to the leader
+	var resp core.StopTaskResponse
+
+	if err := s.handlers.OnStop(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to stop task: %v", err), http.StatusInternalServerError)
+		resp = core.StopTaskResponse{
+			OK:  false,
+			Err: err.Error(),
+		}
+	} else {
+		resp = core.StopTaskResponse{
+			OK: true,
+		}
+	}
+
+	// Send the response to leader
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.TaskFailedRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if s.handlers.OnTaskFailed == nil {
+		http.Error(w, "no task_failed handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	if err := s.handlers.OnTaskFailed(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to handle task_failed: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}

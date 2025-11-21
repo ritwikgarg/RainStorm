@@ -2,14 +2,13 @@
 package leader
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"rainstorm-g33/config"
 	nodeid "rainstorm-g33/membership/node"
 	store "rainstorm-g33/membership/store"
+	"rainstorm-g33/rainstorm/cmd/client"
+	"rainstorm-g33/rainstorm/cmd/server"
 	"rainstorm-g33/rainstorm/core"
 	"sync"
 	"sync/atomic"
@@ -21,28 +20,33 @@ type Leader struct {
 	workers        map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
 	taskMap        map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
 	taskMapVersion atomic.Int64                      // increments on every change
+	httpClient     *client.HTTPClient
 	cancel         func()
 	NStages        int         // No. of stages in the pipeline
 	TasksPerStage  map[int]int // No. of tasks per stage, stage index -> no. of tasks
 	JobConfig      core.JobConfig
-	// TODO: tasks, routing table, etc.
+	Handlers       server.Handlers
 }
 
 // NewLeader creates a new Leader.
-func NewLeader(ctx context.Context, st *store.Store, cfg config.Config) *Leader {
+func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClient, cfg config.Config) *Leader {
 	l := &Leader{
 		workers:        make(map[nodeid.NodeID]core.WorkerInfo),
 		taskMap:        make(map[int]map[int]core.WorkerInfo),
 		taskMapVersion: atomic.Int64{},
+		httpClient:     httpClient,
 		NStages:        cfg.NStages,
 		TasksPerStage:  make(map[int]int),
 		JobConfig:      cfg.JobConfig,
 	}
 
-	oldTaskMap := l.taskMap
-
 	for s := 0; s < cfg.NStages; s++ {
 		l.TasksPerStage[s] = cfg.NTasksPerStage // initially set no. of tasks per stage from config
+	}
+
+	l.Handlers = server.Handlers{
+		OnTaskFailed: l.OnTaskFailed,
+		// OnStart/OnStop can be nil on leader
 	}
 
 	events, cancel := st.Subscribe(ctx, 32) // buffered; non-blocking
@@ -54,10 +58,15 @@ func NewLeader(ctx context.Context, st *store.Store, cfg config.Config) *Leader 
 		// store closed or context cancelled; nothing to do
 		return l
 	}
-	l.UpdateWorkersFromMembership(firstEv.Members, firstEv.SelfID)
+	_ = l.UpdateWorkersFromMembership(firstEv.Members, firstEv.SelfID)
 
-	l.InitTasks() // initialize tasks after initial membership
-	l.CallRPCs(oldTaskMap)
+	// Initial task assignment: old map is empty, new map is after InitTasks
+	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
+	l.InitTasks() // Initial assignment
+	l.mu.Lock()
+	newTaskMap := l.cloneTaskMapWithoutLock()
+	l.mu.Unlock()
+	l.CallRPCs(oldTaskMap, newTaskMap)
 
 	// Keeps running in the background to update workers on membership changes
 	go func() {
@@ -92,7 +101,7 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		if _, exists := l.workers[wid]; !exists {
 			// New worker joined
 			taskUpdates = append(taskUpdates, core.TaskUpdate{
-				Task:       core.TaskID{},
+				TaskID:     core.TaskID{},
 				Status:     core.VMJoined,
 				WorkerInfo: wInfo,
 			})
@@ -103,7 +112,7 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 		if _, exists := workersFromMembership[wid]; !exists {
 			// Worker left
 			taskUpdates = append(taskUpdates, core.TaskUpdate{
-				Task:       core.TaskID{},
+				TaskID:     core.TaskID{},
 				Status:     core.VMLeft,
 				WorkerInfo: wInfo,
 			})
@@ -114,13 +123,35 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 	return taskUpdates
 }
 
+// ----------------------- Task failure handling ----------------------
+func (l *Leader) OnTaskFailed(req core.TaskFailedRequest) error {
+	fmt.Printf("[leader] received task_failed: task=%+v worker=%+v reason=%s\n",
+		req.TaskID, req.WorkerInfo, req.Reason)
+
+	updates := []core.TaskUpdate{
+		{
+			TaskID:     req.TaskID,
+			Status:     core.TaskStatusFailed,
+			WorkerInfo: req.WorkerInfo,
+		},
+	}
+
+	l.ApplyUpdates(updates)
+	return nil
+}
+
+type taskKey struct {
+	Stage int
+	Index int
+}
+
 // ApplyUpdates handles VM join/leave and task join/leave.
 // All rebalancing happens here with minimal movement.
 func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 
-	oldTaskMap := l.taskMap
+	// snapshot BEFORE changes
+	oldTaskMap := l.cloneTaskMapWithoutLock()
 
 	for _, u := range updates {
 		switch u.Status {
@@ -129,18 +160,27 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 		case core.VMLeft:
 			l.handleWorkerLeaveWithoutLock(u.WorkerInfo) // TaskID is empty for VM events
 		case core.TaskStatusJoined:
-			l.handleTaskJoinWithoutLock(u.Task) // WorkerInfo is empty for task events
+			l.handleTaskJoinWithoutLock(u.TaskID) // WorkerInfo is empty for task events
 		case core.TaskStatusLeft:
-			l.handleTaskLeaveWithoutLock(u.Task) // WorkerInfo is empty for task events
+			l.handleTaskLeaveWithoutLock(u.TaskID) // WorkerInfo is empty for task events
 		case core.TaskStatusFailed:
-			oldTaskMap = l.handleTaskFailureWithoutLock(u.Task) // WorkerInfo is empty for task events
+			if m := l.handleTaskFailureWithoutLock(u.TaskID); m != nil {
+				oldTaskMap = m
+			} // WorkerInfo is empty for task events
 		}
 	}
 
-	l.taskMapVersion.Store(l.taskMapVersion.Load() + 1) // increment version
+	l.taskMapVersion.Add(1) // increment version
 
-	l.CallRPCs(oldTaskMap)
+	// snapshot AFTER changes
+	newTaskMap := l.cloneTaskMapWithoutLock()
+
+	l.mu.Unlock()
+
+	l.CallRPCs(oldTaskMap, newTaskMap)
 }
+
+// ---------------------- Worker join / leave ----------------------
 
 // handleWorkerJoinLocked assumes l.mu is already held.
 // It keeps existing assignments and only moves minimal tasks to the new worker.
@@ -300,6 +340,8 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 	}
 }
 
+// ---------------------- Task join / leave / failure ----------------------
+
 // handleTaskJoinWithoutLock assigns a new logical task to the least-loaded worker.
 // Assumes l.mu already held.
 // Called only during autoscale UP.
@@ -354,9 +396,9 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 }
 
 // handleTaskFailureWithoutLock handles a killed task: it reassigns the same
-// logical TaskID to another worker and spins it up again.
-// Assumes l.mu already held.
-// returns old task map after deleting the failed task.
+// logical TaskID to (possibly) another worker. It also returns an "oldTaskMap"
+// snapshot taken after deleting the task but before reassigning, so the diff
+// will always see a change and trigger RPC even if the task is restarted on the same worker.
 func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]core.WorkerInfo {
 	stageTasks, ok := l.taskMap[t.Stage]
 	if !ok {
@@ -378,12 +420,11 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	// We do this because it is possible that the task gets reassigned to the same worker.
 	// Because of this it is possible that the diff computed in CallRPCs does not detect a change.
 	// To avoid this, we return the changed task map after removing the killed task.
-	taskMapCopy := l.taskMap
-	taskMapCopy[t.Stage] = stageTasks
+	oldSnapshot := l.cloneTaskMapWithoutLock()
 
 	if len(l.workers) == 0 {
 		fmt.Printf("[leader] task %v failed but no workers available\n", t)
-		return nil
+		return oldSnapshot
 	}
 
 	// Count tasks per worker for THIS stage, after removing the old assignment
@@ -410,7 +451,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 
 	if best == (nodeid.NodeID{}) {
 		fmt.Printf("[leader] no suitable worker found for task %v\n", t)
-		return nil
+		return oldSnapshot
 	}
 
 	newWorkerInfo := l.workers[best]
@@ -419,7 +460,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	stageTasks[t.Index] = newWorkerInfo
 	l.taskMap[t.Stage] = stageTasks
 
-	return taskMapCopy
+	return oldSnapshot
 }
 
 // handleTaskLeaveWithoutLock removes a logical task from the map.
@@ -430,12 +471,15 @@ func (l *Leader) handleTaskLeaveWithoutLock(t core.TaskID) {
 		return
 	}
 	delete(stageTasks, t.Index)
+
 	// Also update TasksPerStage
 	l.TasksPerStage[t.Stage]--
 	if l.TasksPerStage[t.Stage] < 0 {
 		l.TasksPerStage[t.Stage] = 0
 	}
 }
+
+// ---------------------- Initialization ----------------------
 
 // It only does work if taskMap is empty and there are workers.
 func (l *Leader) InitTasks() {
@@ -448,7 +492,7 @@ func (l *Leader) InitTasks() {
 	}
 
 	if len(l.workers) == 0 {
-		fmt.Println("[leader] initTasksLocked: no workers available, skipping initial assignment")
+		fmt.Println("[leader] initTasks: no workers available, skipping initial assignment")
 		return
 	}
 
@@ -480,47 +524,191 @@ func (l *Leader) InitTasks() {
 			wIdx++
 		}
 	}
-	l.taskMapVersion.Store(l.taskMapVersion.Load() + 1)
+
+	l.taskMapVersion.Add(1) // increment version
 }
 
-// CallRPCs sends StartTask/StopTask RPCs to workers based on the diff computed
-// This function uses the http client to send requests to workers.
-func (l *Leader) CallRPCs(oldTaskMap map[int]map[int]core.WorkerInfo) {
+// ---------------------- Diff + planning ----------------------
 
+// buildPlan computes Start/Stop actions needed to go from old -> new.
+func (l *Leader) buildPlan(
+	oldMap, newMap map[int]map[int]core.WorkerInfo,
+) []client.PlanAction {
+
+	plan := []client.PlanAction{}
+
+	// helper to get worker from nested map
+	get := func(m map[int]map[int]core.WorkerInfo, stage, idx int) (core.WorkerInfo, bool) {
+		stageTasks, ok := m[stage]
+		if !ok {
+			return core.WorkerInfo{}, false
+		}
+		w, ok := stageTasks[idx]
+		return w, ok
+	}
+
+	type key struct{ stage, idx int } //TODO: check if can be replaced with core.TaskID
+	keys := make(map[key]struct{})
+
+	for stage, stageTasks := range oldMap {
+		for idx := range stageTasks {
+			keys[key{stage, idx}] = struct{}{}
+		}
+	}
+	for stage, stageTasks := range newMap {
+		for idx := range stageTasks {
+			keys[key{stage, idx}] = struct{}{}
+		}
+	}
+
+	for k := range keys {
+		// Checks which node was/is the old and new worker for this task
+		oldW, oldOK := get(oldMap, k.stage, k.idx)
+		newW, newOK := get(newMap, k.stage, k.idx)
+
+		t := core.TaskID{Stage: k.stage, Index: k.idx}
+
+		// look up operator/args from JobConfig for this stage
+		sc, ok := l.JobConfig.Stages[t.Stage]
+		if !ok {
+			fmt.Println("[leader] buildPlan: no stage config found for stage", t.Stage)
+			continue
+		}
+		op := sc.Operator
+		args := sc.Args
+		logPath := l.logPathForTask(t)
+
+		switch {
+		case oldOK && !newOK:
+			// Task removed: Stop on old worker
+			plan = append(plan, client.PlanAction{
+				Worker: oldW,
+				Task:   t,
+				Action: client.ActionStop,
+				// Operator/Args/LogPath not needed for stop
+			})
+
+		case !oldOK && newOK:
+			// Task added: Start on new worker
+			plan = append(plan, client.PlanAction{
+				Worker:   newW,
+				Task:     t,
+				Action:   client.ActionStart,
+				Operator: op,
+				Args:     args,
+				LogPath:  logPath,
+			})
+
+		case oldOK && newOK && oldW.NodeID != newW.NodeID:
+			// Task moved: Stop old, Start new
+			plan = append(plan,
+				client.PlanAction{
+					Worker: oldW,
+					Task:   t,
+					Action: client.ActionStop,
+				},
+				client.PlanAction{
+					Worker:   newW,
+					Task:     t,
+					Action:   client.ActionStart,
+					Operator: op,
+					Args:     args,
+					LogPath:  logPath,
+				},
+			)
+		default:
+			// same worker -> no change
+		}
+	}
+
+	return plan
 }
 
-// StartTaskOnWorker sends a StartTaskRequest to the given worker.
-func (l *Leader) StartTaskOnWorker(worker core.WorkerInfo, req core.StartTaskRequest) error {
+// CallRPCs builds a plan from old/new maps and sends it via the HTTP client
+// (http_client.go) in separate goroutines.
+func (l *Leader) CallRPCs(
+	oldTaskMap, newTaskMap map[int]map[int]core.WorkerInfo,
+) {
+	plan := l.buildPlan(oldTaskMap, newTaskMap)
+	if len(plan) == 0 {
+		return
+	}
+	results := l.httpClient.SendPlan(plan)
+
+	// Handle failures: revert the taskMap for actions that failed.
+	l.rollbackFailedActions(oldTaskMap, newTaskMap, results)
+}
+
+// rollbackFailedActions reverts l.taskMap for any actions that failed in results.
+func (l *Leader) rollbackFailedActions(
+	oldMap, newMap map[int]map[int]core.WorkerInfo,
+	results []client.ActionResult,
+) {
 	l.mu.Lock()
-	worker, ok := l.workers[worker.NodeID]
-	l.mu.Unlock()
+	defer l.mu.Unlock()
 
-	if !ok {
-		return fmt.Errorf("unknown worker %s", worker)
+	for _, res := range results {
+		if res.Err == nil {
+			continue
+		}
+		p := res.Action
+		t := p.Task
+
+		oldStageTasks, oldStageOK := oldMap[t.Stage]
+		oldWorker, oldHas := func() (core.WorkerInfo, bool) {
+			if !oldStageOK {
+				return core.WorkerInfo{}, false
+			}
+			w, ok := oldStageTasks[t.Index]
+			return w, ok
+		}()
+
+		// Ensure stage map exists in current taskMap if needed
+		if _, ok := l.taskMap[t.Stage]; !ok {
+			l.taskMap[t.Stage] = make(map[int]core.WorkerInfo)
+		}
+
+		switch p.Action {
+		case client.ActionStart:
+			// Start failed: revert to old assignment.
+			if oldHas {
+				l.taskMap[t.Stage][t.Index] = oldWorker
+			} else {
+				// Task didn't exist before; remove from map if present.
+				delete(l.taskMap[t.Stage], t.Index)
+			}
+			fmt.Printf("[leader] rollback: start failed for task %+v, restored old mapping\n", t)
+
+		case client.ActionStop:
+			// Stop failed: revert to old assignment (task still running on old worker).
+			if oldHas {
+				l.taskMap[t.Stage][t.Index] = oldWorker
+			} else {
+				delete(l.taskMap[t.Stage], t.Index)
+			}
+			fmt.Printf("[leader] rollback: stop failed for task %+v, restored old mapping\n", t)
+		}
 	}
 
-	body, err := json.Marshal(&req)
-	if err != nil {
-		return err
-	}
+	// Bump version again to reflect rollback
+	l.taskMapVersion.Add(1)
+}
 
-	url := fmt.Sprintf("http://%s/start_task", worker.Addr)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return err
+// cloneTaskMapLocked makes a deep copy of l.taskMap.
+// Caller MUST hold l.mu.
+func (l *Leader) cloneTaskMapWithoutLock() map[int]map[int]core.WorkerInfo {
+	copy := make(map[int]map[int]core.WorkerInfo, len(l.taskMap))
+	for stage, tasks := range l.taskMap {
+		stageCopy := make(map[int]core.WorkerInfo, len(tasks))
+		for idx, w := range tasks {
+			stageCopy[idx] = w
+		}
+		copy[stage] = stageCopy
 	}
-	defer resp.Body.Close()
+	return copy
+}
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("start_task returned status %s", resp.Status)
-	}
-
-	var out core.StartTaskResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return err
-	}
-	if !out.OK {
-		return fmt.Errorf("worker error: %s", out.Err)
-	}
-	return nil
+// logPathForTask returns a stable HyDFS log path for this task.
+func (l *Leader) logPathForTask(t core.TaskID) string {
+	return fmt.Sprintf("/rainstorm/logs/stage_%d_task_%d.log", t.Stage, t.Index)
 }
