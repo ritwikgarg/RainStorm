@@ -33,8 +33,8 @@ import (
 )
 
 func main() {
-	grepPath := "/bin/grep" // Git Bash grep
-	//grepPath := "/usr/bin/grep" // Git Bash grep
+	//grepPath := "/bin/grep" // Git Bash grep
+	grepPath := "/usr/bin/grep" // Git Bash grep
 	//grepPath := `C:\Program Files\Git\usr\bin\grep.exe`
 
 	args := os.Args[1:]
