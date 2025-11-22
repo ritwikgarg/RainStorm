@@ -281,8 +281,6 @@ func (s *HTTPServer) handleStartRainstorm(w http.ResponseWriter, r *http.Request
 	}
 
 	log.Printf(generic_utils.Cyan + "[http_server] handled start_rainstorm request\n\n" + generic_utils.Reset)
-
-	w.WriteHeader(http.StatusOK)
 }
 
 func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
