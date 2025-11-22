@@ -95,6 +95,7 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 // Safe to call multiple times; subsequent calls are no-ops.
 func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error) {
 
+	log.Printf("Start job called with config:%+v\n", cfg)
 	l.mu.Lock()
 	if l.jobInitialized {
 		l.mu.Unlock()
