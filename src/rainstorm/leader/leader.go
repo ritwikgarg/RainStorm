@@ -102,6 +102,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 		log.Println("[leader] StartJob: job already initialized, ignoring")
 		return l.RainstormConfig, nil
 	}
+	log.Printf("Acquired lock")
 
 	l.RainstormConfig.NStages = cfg.NStages
 	// Iterate through cfg.TasksPerStage to set TasksPerStage
