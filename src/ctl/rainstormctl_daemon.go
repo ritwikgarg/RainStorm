@@ -250,7 +250,6 @@ func (c *client) cmdStartRainstorm(config *core.RainstormConfig) error {
 		return fmt.Errorf("RainStorm: failed to encode start_rainstorm response: %w", err)
 	}
 
-
 	return nil
 }
 
@@ -917,7 +916,7 @@ func main() {
 	fmt.Println("connected to", cli.cfg.HydfsHTTP)
 
 	for {
-		fmt.Print("\n\rainstorm> ")
+		fmt.Print("\nrainstorm> ")
 		if !in.Scan() {
 			break
 		}
