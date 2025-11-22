@@ -14,8 +14,9 @@ import (
 // Handlers are callbacks invoked when HTTP requests arrive.
 type Handlers struct {
 	// For workers: implement OnStart, OnStop.
-	OnStart func(core.StartTaskRequest) error
-	OnStop  func(core.StopTaskRequest) error
+	OnStart         func(core.StartTaskRequest) error
+	OnStop          func(core.StopTaskRequest) error
+	OnTaskMapUpdate func(core.TaskMapPayload) error
 
 	// For leader: implement OnTaskFailed.
 	OnTaskFailed func(core.TaskFailedRequest) error
@@ -42,6 +43,7 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 	// ---- Leader -> Worker endpoints ----
 	mux.HandleFunc("POST /worker/start_task", s.handleStartTask)
 	mux.HandleFunc("POST /worker/stop_task", s.handleStopTask)
+	mux.HandleFunc("POST /worker/task_map", s.handleTaskMapUpdate)
 
 	// ---- Worker -> Leader endpoints ----
 	mux.HandleFunc("POST /leader/task_failed", s.handleTaskFailed)
@@ -174,6 +176,37 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf(generic_utils.Cyan+"[http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request) {
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.TaskMapPayload
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+	// Log request
+	log.Printf(generic_utils.Cyan+"[http_server] received task_map update request: %+v\n\n"+generic_utils.Reset, req)
+
+	if s.handlers.OnTaskMapUpdate == nil {
+		http.Error(w, "no task_map_update handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	if err := s.handlers.OnTaskMapUpdate(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to handle task_map update: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf(generic_utils.Cyan+"[http_server] handled task_map update (version %d)\n\n"+generic_utils.Reset, req.TaskMapVersion)
 
 	w.WriteHeader(http.StatusOK)
 }

@@ -66,9 +66,11 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
 	l.InitTasks() // Initial assignment
 	l.mu.Lock()
+	workers := l.cloneWorkersWithoutLock()
 	newTaskMap := l.cloneTaskMapWithoutLock()
 	l.mu.Unlock()
 	l.CallRPCs(oldTaskMap, newTaskMap)
+	l.httpClient.BroadcastTaskMap(workers, newTaskMap, int(l.taskMapVersion.Load()))
 
 	// Keeps running in the background to update workers on membership changes
 	go func() {
@@ -199,6 +201,12 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	}
 
 	l.CallRPCs(oldTaskMap, newTaskMap)
+	l.mu.Lock()
+	workers := l.cloneWorkersWithoutLock()
+	updatedTaskMap := l.cloneTaskMapWithoutLock()
+	l.mu.Unlock()
+
+	l.httpClient.BroadcastTaskMap(workers, updatedTaskMap, int(l.taskMapVersion.Load()))
 }
 
 // ---------------------- Worker join / leave ----------------------
@@ -817,6 +825,15 @@ func (l *Leader) cloneTaskMapWithoutLock() map[int]map[int]core.WorkerInfo {
 			stageCopy[idx] = w
 		}
 		copy[stage] = stageCopy
+	}
+	return copy
+}
+
+// cloneWorkers makes a deep copy of l.workers.
+func (l *Leader) cloneWorkersWithoutLock() []core.WorkerInfo {
+	copy := make([]core.WorkerInfo, 0, len(l.workers))
+	for _, w := range l.workers {
+		copy = append(copy, w)
 	}
 	return copy
 }

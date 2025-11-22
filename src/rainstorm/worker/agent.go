@@ -9,18 +9,21 @@ import (
 	"rainstorm-g33/rainstorm/core"
 	generic_utils "rainstorm-g33/utils"
 	"sync"
+	"sync/atomic"
 )
 
 // Agent owns all local task runtimes on this worker VM.
 // It knows how to start/stop tasks and reports failures to the leader
 type Agent struct {
-	mu         sync.Mutex
-	tasks      map[core.TaskID]*TaskRuntime
-	leaderAddr string          // domain name for leader HTTP server
-	self       core.WorkerInfo // this worker's identity (NodeID, Addr)
-	httpClient *client.HTTPClient
-	Handlers   server.Handlers
-	Config     config.Config
+	mu             sync.Mutex
+	tasks          map[core.TaskID]*TaskRuntime
+	taskMap        map[int]map[int]core.WorkerInfo // current task map
+	taskMapVersion atomic.Int64                    // current task map version
+	leaderAddr     string                          // domain name for leader HTTP server
+	self           core.WorkerInfo                 // this worker's identity (NodeID, Addr)
+	httpClient     *client.HTTPClient
+	Handlers       server.Handlers
+	Config         config.Config
 }
 
 // NewAgent constructs an Agent with a leader address and self WorkerInfo.
@@ -34,8 +37,9 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 	}
 
 	a.Handlers = server.Handlers{
-		OnStart: a.StartTask,
-		OnStop:  a.StopTask,
+		OnStart:         a.StartTask,
+		OnStop:          a.StopTask,
+		OnTaskMapUpdate: a.HandleTaskMapUpdate,
 	}
 
 	return a
@@ -83,6 +87,21 @@ func (a *Agent) StopTask(t core.StopTaskRequest) error {
 
 	// Do NOT delete here; handleTaskExit will clean up.
 	log.Printf(generic_utils.Blue+"[worker-agent] StopTask: requested stop for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
+	return nil
+}
+
+func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	// Check if the version is newer
+	if payload.TaskMapVersion > int(a.taskMapVersion.Load()) {
+		a.taskMapVersion.Store(int64(payload.TaskMapVersion))
+		a.taskMap = payload.TaskMap
+		log.Printf(generic_utils.Green+"[worker-agent] updated task map to version %d: %+v\n"+generic_utils.Reset, payload.TaskMapVersion, payload.TaskMap)
+	} else {
+		log.Printf(generic_utils.Yellow+"[worker-agent] received stale task map version %d (current %d), ignoring\n"+generic_utils.Reset, payload.TaskMapVersion, a.taskMapVersion.Load())
+	}
 	return nil
 }
 

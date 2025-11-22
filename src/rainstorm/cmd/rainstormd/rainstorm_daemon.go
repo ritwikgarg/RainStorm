@@ -46,8 +46,9 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 		}, httpClient, cfg)
 
 		handlers = server.Handlers{
-			OnStart: newWorkerAgent.StartTask,
-			OnStop:  newWorkerAgent.StopTask,
+			OnStart:         newWorkerAgent.StartTask,
+			OnStop:          newWorkerAgent.StopTask,
+			OnTaskMapUpdate: newWorkerAgent.HandleTaskMapUpdate,
 		}
 	}
 

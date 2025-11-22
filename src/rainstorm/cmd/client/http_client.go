@@ -192,6 +192,47 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) error {
 	return nil
 }
 
+func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int) {
+	log.Printf(generic_utils.Yellow + "[leader-client] broadcasting updated task map to all workers\n" + generic_utils.Reset)
+	for _, worker := range workers {
+		// Send to each worker in separate goroutine
+		go func(w core.WorkerInfo) {
+			req := core.TaskMapPayload{
+				TaskMap:        taskMap,
+				TaskMapVersion: taskMapVersion,
+			}
+
+			body, err := json.Marshal(&req)
+			if err != nil {
+				log.Printf(generic_utils.Red+"[leader-client] failed to marshal task map for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				return
+			}
+
+			workerEndpoint, err := http_utils.ResolveReplicaEndpoint(w.NodeID, c.Config)
+			if err != nil {
+				log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				return
+			}
+
+			url := fmt.Sprintf("%s/worker/task_map", workerEndpoint)
+			url = http_utils.EnsureHTTPBase(url)
+			log.Printf(generic_utils.Pink+"[leader-client] sending task_map to %s\n"+generic_utils.Reset, url)
+
+			resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+			if err != nil {
+				log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for worker %v: %v\n"+generic_utils.Reset, url, w.NodeID, err)
+				return
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				log.Printf(generic_utils.Red+"[leader-client] task_map request to %s returned %s for worker %v\n"+generic_utils.Reset,
+					workerEndpoint, resp.Status, w.NodeID)
+			}
+		}(worker)
+	}
+}
+
 // notifyLeaderTaskFailed sends a TaskFailedRequest to the leader's /task_failed endpoint.
 func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.WorkerInfo, exitErr error) {
 	req := core.TaskFailedRequest{

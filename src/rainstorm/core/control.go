@@ -37,3 +37,8 @@ type TaskFailedRequest struct {
 	TaskID     TaskID     `json:"task"`
 	Reason     string     `json:"reason"`
 }
+
+type TaskMapPayload struct {
+	TaskMap        map[int]map[int]WorkerInfo `json:"task_map"`
+	TaskMapVersion int                        `json:"task_map_version"`
+}
