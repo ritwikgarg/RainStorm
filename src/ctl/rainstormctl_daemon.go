@@ -911,12 +911,12 @@ func main() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 0, 1024), 1024*1024)
 
-	fmt.Println("rainstormctl (HTTP) REPL")
+	fmt.Println("RainStormCTL (HTTP) REPL")
 	fmt.Println("Type 'help' for commands. Ctrl+C or 'exit' to quit.")
 	fmt.Println("connected to", cli.cfg.HydfsHTTP)
 
 	for {
-		fmt.Print("\nrainstorm> ")
+		fmt.Print("\nRainStorm> ")
 		if !in.Scan() {
 			break
 		}
@@ -951,7 +951,7 @@ Commands:
   exit | quit
 `)
 
-		case "RainStorm":
+		case "rainstorm":
 			config, err := parseRainstormArgs(args)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
