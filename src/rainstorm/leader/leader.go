@@ -28,6 +28,8 @@ type Leader struct {
 	TasksPerStage  map[int]int // No. of tasks per stage, stage index -> no. of tasks
 	JobConfig      core.JobConfig
 	Handlers       server.Handlers
+
+	jobInitialized bool // has the job been started?
 }
 
 // NewLeader creates a new Leader.
@@ -62,17 +64,17 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 	}
 	_ = l.UpdateWorkersFromMembership(firstEv.Members, firstEv.SelfID)
 
-	// Initial task assignment: old map is empty, new map is after InitTasks
-	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
-	l.InitTasks() // Initial assignment
-	l.mu.Lock()
-	workers := l.cloneWorkersWithoutLock()
-	newTaskMap := l.cloneTaskMapWithoutLock()
-	l.mu.Unlock()
-	// Broadcast the new task map to all workers before making RPCs to start tasks because
-	// initially the task map is empty.
-	l.httpClient.BroadcastTaskMap(workers, newTaskMap, int(l.taskMapVersion.Load()))
-	l.CallRPCs(oldTaskMap, newTaskMap)
+	//// Initial task assignment: old map is empty, new map is after InitTasks
+	//oldTaskMap := make(map[int]map[int]core.WorkerInfo)
+	//l.InitTasks() // Initial assignment
+	//l.mu.Lock()
+	//workers := l.cloneWorkersWithoutLock()
+	//newTaskMap := l.cloneTaskMapWithoutLock()
+	//l.mu.Unlock()
+	//// Broadcast the new task map to all workers before making RPCs to start tasks because
+	//// initially the task map is empty.
+	//l.httpClient.BroadcastTaskMap(workers, newTaskMap, int(l.taskMapVersion.Load()))
+	//l.CallRPCs(oldTaskMap, newTaskMap)
 
 	// Keeps running in the background to update workers on membership changes
 	go func() {
@@ -82,6 +84,41 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 		}
 	}()
 	return l
+}
+
+// This will do what the old constructor did: initial task assignment and RPCs.
+// We expose this via an HTTP endpoint or a direct function call from ctl.
+// StartJob performs the initial task assignment and starts tasks on workers.
+// Safe to call multiple times; subsequent calls are no-ops.
+func (l *Leader) StartJob() {
+	//TODO: accept rainstorm invocation parameters if provided and update leader struct with new params
+
+	l.mu.Lock()
+	if l.jobInitialized {
+		l.mu.Unlock()
+		log.Println("[leader] StartJob: job already initialized, ignoring")
+		return
+	}
+	l.jobInitialized = true
+
+	// oldTaskMap is empty at first job start
+	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
+
+	// Initial assignment based on current workers / config
+	l.InitTasks()
+
+	workers := l.cloneWorkersWithoutLock()
+	newTaskMap := l.cloneTaskMapWithoutLock()
+	version := int(l.taskMapVersion.Load())
+	l.mu.Unlock()
+
+	// First send the routing table/task map to all workers
+	l.httpClient.BroadcastTaskMap(workers, newTaskMap, version)
+
+	// Then actually start/stop tasks based on the plan
+	l.CallRPCs(oldTaskMap, newTaskMap)
+
+	log.Println("[leader] StartJob: initial tasks started")
 }
 
 // UpdateWorkersFromMembership is called when there is a change in membership
@@ -165,6 +202,12 @@ func (l *Leader) OnTaskFailed(req core.TaskFailedRequest) error {
 // All rebalancing happens here with minimal movement.
 func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	l.mu.Lock()
+
+	if !l.jobInitialized {
+		log.Println("[leader] ApplyUpdates: job not initialized yet, ignoring updates")
+		l.mu.Unlock()
+		return
+	}
 
 	// snapshot BEFORE changes
 	oldTaskMap := l.cloneTaskMapWithoutLock()
