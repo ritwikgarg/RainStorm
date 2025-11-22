@@ -656,6 +656,12 @@ func (l *Leader) buildPlan(
 		switch {
 		case oldOK && !newOK:
 			// Task removed: Stop on old worker
+			// If oldW no longer exists in l.workers, don't send stop (worker is gone)
+			if _, exists := l.workers[oldW.NodeID]; !exists {
+				log.Printf("[leader] buildPlan: skipping stop for task %+v on departed worker %s\n",
+					t, generic_utils.ResolveDNSFromIP(oldW.NodeID.NodeIDToString()))
+				continue
+			}
 			plan = append(plan, client.PlanAction{
 				Worker: oldW,
 				Task:   t,
