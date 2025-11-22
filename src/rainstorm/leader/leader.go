@@ -656,12 +656,6 @@ func (l *Leader) buildPlan(
 		switch {
 		case oldOK && !newOK:
 			// Task removed: Stop on old worker
-			// If oldW no longer exists in l.workers, don't send stop (worker is gone)
-			if _, exists := l.workers[oldW.NodeID]; !exists {
-				log.Printf("[leader] buildPlan: skipping stop for task %+v on departed worker %s\n",
-					t, generic_utils.ResolveDNSFromIP(oldW.NodeID.NodeIDToString()))
-				continue
-			}
 			plan = append(plan, client.PlanAction{
 				Worker: oldW,
 				Task:   t,
@@ -682,21 +676,37 @@ func (l *Leader) buildPlan(
 
 		case oldOK && newOK && oldW.NodeID != newW.NodeID:
 			// Task moved: Stop old, Start new
-			plan = append(plan,
-				client.PlanAction{
-					Worker: oldW,
-					Task:   t,
-					Action: client.ActionStop,
-				},
-				client.PlanAction{
-					Worker:   newW,
-					Task:     t,
-					Action:   client.ActionStart,
-					Operator: op,
-					Args:     args,
-					LogPath:  logPath,
-				},
-			)
+			// If oldW no longer exists in l.workers, don't send stop (worker is gone)
+			if _, exists := l.workers[oldW.NodeID]; !exists {
+				log.Printf("[leader] buildPlan: skipping stop for task %+v on departed worker %s\n",
+					t, generic_utils.ResolveDNSFromIP(oldW.NodeID.NodeIDToString()))
+				plan = append(plan,
+					client.PlanAction{
+						Worker:   newW,
+						Task:     t,
+						Action:   client.ActionStart,
+						Operator: op,
+						Args:     args,
+						LogPath:  logPath,
+					},
+				)
+			} else {
+				plan = append(plan,
+					client.PlanAction{
+						Worker: oldW,
+						Task:   t,
+						Action: client.ActionStop,
+					},
+					client.PlanAction{
+						Worker:   newW,
+						Task:     t,
+						Action:   client.ActionStart,
+						Operator: op,
+						Args:     args,
+						LogPath:  logPath,
+					},
+				)
+			}
 		default:
 			// same worker -> no change
 		}
