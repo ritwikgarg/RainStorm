@@ -95,14 +95,12 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 // Safe to call multiple times; subsequent calls are no-ops.
 func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error) {
 
-	log.Printf("Start job called with config:%+v\n", cfg)
 	l.mu.Lock()
 	if l.jobInitialized {
 		l.mu.Unlock()
 		log.Println("[leader] StartJob: job already initialized, ignoring")
 		return l.RainstormConfig, nil
 	}
-	log.Printf("Acquired lock")
 
 	l.RainstormConfig.NStages = cfg.NStages
 	// Iterate through cfg.TasksPerStage to set TasksPerStage
@@ -117,7 +115,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
 
 	// Initial assignment based on current workers / config
-	l.InitTasks()
+	l.InitTasksWithoutLock()
 
 	workers := l.cloneWorkersWithoutLock()
 	newTaskMap := l.cloneTaskMapWithoutLock()
@@ -626,9 +624,7 @@ func (l *Leader) handleTaskLeaveWithoutLock(t core.TaskID) {
 // ---------------------- Initialization ----------------------
 
 // It only does work if taskMap is empty and there are workers.
-func (l *Leader) InitTasks() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (l *Leader) InitTasksWithoutLock() {
 
 	// If we already have assignments, don't touch them.
 	if len(l.taskMap) != 0 {
@@ -666,6 +662,16 @@ func (l *Leader) InitTasks() {
 			worker := workersList[wIdx%nWorkers]
 			l.taskMap[stage][tIdx] = worker
 			wIdx++
+		}
+	}
+
+	// Log taskMap after init
+	// Log task map after updates
+	log.Printf(generic_utils.Yellow + "[leader] taskMap after init:\n" + generic_utils.Reset)
+	for stage, tasks := range l.taskMap {
+		log.Printf("[leader] stage %d:\n", stage)
+		for taskID, workerInfo := range tasks {
+			log.Printf("  Task: %d, Worker: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
 		}
 	}
 
