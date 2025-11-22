@@ -29,11 +29,13 @@ type Agent struct {
 // NewAgent constructs an Agent with a leader address and self WorkerInfo.
 func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPClient, config config.Config) *Agent {
 	a := &Agent{
-		tasks:      make(map[core.TaskID]*TaskRuntime),
-		leaderAddr: leaderAddr,
-		self:       self,
-		httpClient: httpClient,
-		Config:     config,
+		tasks:          make(map[core.TaskID]*TaskRuntime),
+		taskMap:        make(map[int]map[int]core.WorkerInfo),
+		taskMapVersion: atomic.Int64{}, // initializes to 0
+		leaderAddr:     leaderAddr,
+		self:           self,
+		httpClient:     httpClient,
+		Config:         config,
 	}
 
 	a.Handlers = server.Handlers{
