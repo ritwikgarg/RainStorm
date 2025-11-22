@@ -129,6 +129,9 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
 	log.Println("[leader] StartJob: initial tasks started")
+	// Log the config used
+	log.Printf("[leader] StartJob: config used: %+v\n", l.RainstormConfig)
+
 	return l.RainstormConfig, nil
 }
 
