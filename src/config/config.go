@@ -88,7 +88,7 @@ func Defaults() Config {
 		// ------------- Rainstorm configuration ---------------
 		RainstormHTTP:      ":15000",
 		NStages:            3,
-		NTasksPerStage:     3,
+		NTasksPerStage:     5,
 		RainstormSourceDir: "/rainstorm_file_store",
 		RainstormBinaryDir: "/binaries",
 		HydfsDestFileName:  "rainstorm_output.txt",
