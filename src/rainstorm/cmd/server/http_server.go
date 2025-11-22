@@ -194,7 +194,13 @@ func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received task_map update request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan + "[http_server] received task_map update request:\n\n" + generic_utils.Reset)
+	for stage, tasks := range req.TaskMap {
+		log.Printf("[http_server] stage %d:\n", stage)
+		for taskID, workerInfo := range tasks {
+			log.Printf("  Task: %d, Worker: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
+		}
+	}
 
 	if s.handlers.OnTaskMapUpdate == nil {
 		http.Error(w, "no task_map_update handler configured", http.StatusInternalServerError)

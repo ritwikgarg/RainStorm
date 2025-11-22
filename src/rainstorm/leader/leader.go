@@ -69,8 +69,10 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 	workers := l.cloneWorkersWithoutLock()
 	newTaskMap := l.cloneTaskMapWithoutLock()
 	l.mu.Unlock()
-	l.CallRPCs(oldTaskMap, newTaskMap)
+	// Broadcast the new task map to all workers before making RPCs to start tasks because
+	// initially the task map is empty.
 	l.httpClient.BroadcastTaskMap(workers, newTaskMap, int(l.taskMapVersion.Load()))
+	l.CallRPCs(oldTaskMap, newTaskMap)
 
 	// Keeps running in the background to update workers on membership changes
 	go func() {
@@ -809,10 +811,9 @@ func (l *Leader) rollbackFailedActions(
 			}
 			log.Printf("[leader] rollback: stop failed for task %+v, restored old mapping\n", t)
 		}
+		// Bump version again to reflect rollback
+		l.taskMapVersion.Add(1)
 	}
-
-	// Bump version again to reflect rollback
-	l.taskMapVersion.Add(1)
 }
 
 // cloneTaskMapLocked makes a deep copy of l.taskMap.

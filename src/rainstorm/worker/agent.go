@@ -98,7 +98,13 @@ func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 	if payload.TaskMapVersion > int(a.taskMapVersion.Load()) {
 		a.taskMapVersion.Store(int64(payload.TaskMapVersion))
 		a.taskMap = payload.TaskMap
-		log.Printf(generic_utils.Green+"[worker-agent] updated task map to version %d: %+v\n"+generic_utils.Reset, payload.TaskMapVersion, payload.TaskMap)
+		log.Printf(generic_utils.Green+"[worker-agent] updated task map to version %d: \n"+generic_utils.Reset, payload.TaskMapVersion)
+		for stage, tasks := range payload.TaskMap {
+			log.Printf("[worker-agent] stage %d:\n", stage)
+			for taskID, workerInfo := range tasks {
+				log.Printf("  Task: %d, Worker: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
+			}
+		}
 	} else {
 		log.Printf(generic_utils.Yellow+"[worker-agent] received stale task map version %d (current %d), ignoring\n"+generic_utils.Reset, payload.TaskMapVersion, a.taskMapVersion.Load())
 	}
