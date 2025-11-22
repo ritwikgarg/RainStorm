@@ -95,7 +95,7 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 
 	if wasStopping {
 		// This was a deliberate Stop(); don't treat as failure.
-		log.Printf(generic_utils.Orange+"[worker-agent] task %+v exited due to Stop()\n"+generic_utils.Reset, taskID)
+		log.Printf(generic_utils.Orange+"[worker-agent] task %+v exited due to leader request\n"+generic_utils.Reset, taskID)
 		return
 	}
 

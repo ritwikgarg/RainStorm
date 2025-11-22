@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"rainstorm-g33/rainstorm/core"
 	generic_utils "rainstorm-g33/utils"
+	"strings"
 	"sync"
 )
 
@@ -180,10 +181,23 @@ func (tr *TaskRuntime) Stop() error {
 		close(input) // stdinWriterLoop will end
 	}
 
+	// Try to kill; ignore "already finished" race.
 	if err := cmd.Process.Kill(); err != nil {
-		log.Printf(generic_utils.Red+"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
-		return fmt.Errorf("failed to kill task process: %w", err)
+		if !isProcessFinishedError(err) {
+			log.Printf(generic_utils.Red+
+				"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset,
+				tr.req.TaskID, err)
+			return fmt.Errorf("failed to kill task process: %w", err)
+		} else {
+			// benign race: process exited before Kill()
+			log.Printf("[task-runtime] task %+v already finished before Kill()\n", tr.req.TaskID)
+		}
 	}
+
+	// if err := cmd.Process.Kill(); err != nil {
+	// 	log.Printf(generic_utils.Red+"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
+	// 	return fmt.Errorf("failed to kill task process: %w", err)
+	// }
 
 	<-tr.closed
 
@@ -202,6 +216,16 @@ func (tr *TaskRuntime) Deliver(t core.Tuple) error {
 		// You may choose to block here for backpressure instead of dropping.
 		return fmt.Errorf("input channel full for task %+v", tr.req.TaskID)
 	}
+}
+
+// helper to detect "process already finished"
+func isProcessFinishedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "process already finished") ||
+		strings.Contains(s, "no such process")
 }
 
 func hostname() string {
