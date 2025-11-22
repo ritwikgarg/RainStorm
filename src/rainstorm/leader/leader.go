@@ -103,6 +103,9 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	}
 
 	l.RainstormConfig.NStages = cfg.NStages
+	l.RainstormConfig.NTasksPerStage = cfg.NTasksPerStage
+	l.RainstormConfig.RainstormSourceDir = cfg.RainstormSourceDir
+	l.RainstormConfig.HydfsDestFileName = cfg.HydfsDestFileName
 	// Iterate through cfg.TasksPerStage to set TasksPerStage
 	for s := 0; s < cfg.NStages; s++ {
 		l.TasksPerStage[s] = cfg.NTasksPerStage
