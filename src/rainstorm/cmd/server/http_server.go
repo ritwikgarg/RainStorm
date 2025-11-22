@@ -15,11 +15,17 @@ import (
 type Handlers struct {
 	// For workers: implement OnStart, OnStop.
 	OnStart         func(core.StartTaskRequest) error
-	OnStop          func(core.StopTaskRequest) error
+	OnStop          func(core.StopTaskRequest) error // graceful exit
+	OnFail          func(core.FailTaskRequest) error // forceful exit
 	OnTaskMapUpdate func(core.TaskMapPayload) error
 
 	// For leader: implement OnTaskFailed.
 	OnTaskFailed func(core.TaskFailedRequest) error
+
+	// For user -> leader: implement StartRainstorm, KillTask, GetTaskMap.
+	OnStartRainstorm func(core.RainstormConfig) (core.RainstormConfig, error)
+	OnKillTask       func(core.TaskID) error
+	OnGetTaskMap     func() (core.TaskMapPayload, int64, error)
 }
 
 // Server wraps an http.Server and exposes /start_task, /stop_task, /task_failed.
@@ -42,11 +48,17 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 
 	// ---- Leader -> Worker endpoints ----
 	mux.HandleFunc("POST /worker/start_task", s.handleStartTask)
-	mux.HandleFunc("POST /worker/stop_task", s.handleStopTask)
+	mux.HandleFunc("POST /worker/stop_task", s.handleStopTask) // graceful exit
+	mux.HandleFunc("POST /worker/kill_task", s.handleKillTask) // forceful exit
 	mux.HandleFunc("POST /worker/task_map", s.handleTaskMapUpdate)
 
 	// ---- Worker -> Leader endpoints ----
 	mux.HandleFunc("POST /leader/task_failed", s.handleTaskFailed)
+
+	// ---- User -> Leader endpoints ----
+	mux.HandleFunc("POST /user/start_rainstorm", s.handleStartRainstorm)
+	mux.HandleFunc("POST /user/kill_task", s.handleKillTask)
+	mux.HandleFunc("GET /user/task_map", s.handleGetTaskMap)
 
 	return s
 }
@@ -149,6 +161,24 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func (s *HTTPServer) handleFailTask(w http.ResponseWriter, r *http.Request) {
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.StopTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Log request
+	log.Printf(generic_utils.Cyan+"[http_server] received fail_task request: %+v\n\n"+generic_utils.Reset, req)
+}
+
 func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodPost {
@@ -215,4 +245,50 @@ func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request)
 	log.Printf(generic_utils.Cyan+"[http_server] handled task_map update (version %d)\n\n"+generic_utils.Reset, req.TaskMapVersion)
 
 	w.WriteHeader(http.StatusOK)
+}
+
+func (s *HTTPServer) handleStartRainstorm(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.RainstormConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+	// Log request
+	log.Printf(generic_utils.Cyan+"[http_server] received start_rainstorm request: %+v\n\n"+generic_utils.Reset, req)
+
+	if s.handlers.OnStartRainstorm == nil {
+		http.Error(w, "no start_rainstorm handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	startedWithConfig, err := s.handlers.OnStartRainstorm(req)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to start rainstorm: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	// Return the actual config used to start the rainstorm
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(startedWithConfig); err != nil {
+		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf(generic_utils.Cyan + "[http_server] handled start_rainstorm request\n\n" + generic_utils.Reset)
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
+	// Implementation for handling kill_task requests goes here.
+}
+
+func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
+	// Implementation for handling get_task_map requests goes here.
 }

@@ -65,3 +65,11 @@ type JobConfig struct {
 	LowWatermark  int                 `json:"low_watermark"`
 	HighWatermark int                 `json:"high_watermark"`
 }
+
+type RainstormConfig struct {
+	NStages            int       `json:"n_stages"`
+	NTasksPerStage     int       `json:"n_tasks_per_stage"`
+	RainstormSourceDir string    `json:"rainstorm_source_dir"`
+	HydfsDestFileName  string    `json:"hydfs_dest_file_name"`
+	JobConfig          JobConfig `json:"job_config"`
+}

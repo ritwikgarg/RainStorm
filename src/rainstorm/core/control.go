@@ -14,6 +14,10 @@ type StopTaskRequest struct {
 	TaskID TaskID `json:"task"`
 }
 
+type FailTaskRequest struct {
+	TaskID TaskID `json:"task"`
+}
+
 // StopTaskResponse is the worker's reply.
 type StopTaskResponse struct {
 	OK  bool   `json:"ok"`

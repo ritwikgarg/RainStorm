@@ -36,7 +36,10 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 		newleader = leader.NewLeader(ctx, st, httpClient, cfg)
 
 		handlers = server.Handlers{
-			OnTaskFailed: newleader.OnTaskFailed,
+			OnTaskFailed:     newleader.HandleTaskFailed,
+			OnStartRainstorm: newleader.StartJob,
+			OnKillTask:       newleader.KillTask,
+			OnGetTaskMap:     newleader.GetTaskMap,
 		}
 
 	} else {

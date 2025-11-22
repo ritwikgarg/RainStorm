@@ -18,38 +18,41 @@ import (
 
 // Leader is the control-plane component of RainStorm.
 type Leader struct {
-	mu             sync.Mutex
-	workers        map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
-	taskMap        map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
-	taskMapVersion atomic.Int64                      // increments on every change
-	httpClient     *client.HTTPClient
-	cancel         func()
-	NStages        int         // No. of stages in the pipeline
-	TasksPerStage  map[int]int // No. of tasks per stage, stage index -> no. of tasks
-	JobConfig      core.JobConfig
-	Handlers       server.Handlers
+	mu              sync.Mutex
+	workers         map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
+	taskMap         map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
+	taskMapVersion  atomic.Int64                      // increments on every change
+	httpClient      *client.HTTPClient
+	TasksPerStage   map[int]int // No. of tasks per stage, stage index -> no. of tasks
+	Handlers        server.Handlers
+	RainstormConfig core.RainstormConfig
+	jobInitialized  bool // has the job been started?
+	cancel          func()
+	// NStages        int         // No. of stages in the pipeline
+	// JobConfig      core.JobConfig
 
-	jobInitialized bool // has the job been started?
 }
 
 // NewLeader creates a new Leader.
 func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClient, cfg config.Config) *Leader {
 	l := &Leader{
-		workers:        make(map[nodeid.NodeID]core.WorkerInfo),
-		taskMap:        make(map[int]map[int]core.WorkerInfo),
-		taskMapVersion: atomic.Int64{},
-		httpClient:     httpClient,
-		NStages:        cfg.NStages,
-		TasksPerStage:  make(map[int]int),
-		JobConfig:      cfg.JobConfig,
+		workers:         make(map[nodeid.NodeID]core.WorkerInfo),
+		taskMap:         make(map[int]map[int]core.WorkerInfo),
+		taskMapVersion:  atomic.Int64{},
+		httpClient:      httpClient,
+		RainstormConfig: cfg.RainstormConfig,
+		TasksPerStage:   make(map[int]int),
 	}
 
-	for s := 0; s < cfg.NStages; s++ {
-		l.TasksPerStage[s] = cfg.NTasksPerStage // initially set no. of tasks per stage from config
+	for s := 0; s < cfg.RainstormConfig.NStages; s++ {
+		l.TasksPerStage[s] = cfg.RainstormConfig.NTasksPerStage // initially set no. of tasks per stage from config
 	}
 
 	l.Handlers = server.Handlers{
-		OnTaskFailed: l.OnTaskFailed,
+		OnTaskFailed:     l.HandleTaskFailed,
+		OnStartRainstorm: l.StartJob,
+		OnKillTask:       l.KillTask,
+		OnGetTaskMap:     l.GetTaskMap,
 		// OnStart/OnStop can be nil on leader
 	}
 
@@ -90,15 +93,22 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 // We expose this via an HTTP endpoint or a direct function call from ctl.
 // StartJob performs the initial task assignment and starts tasks on workers.
 // Safe to call multiple times; subsequent calls are no-ops.
-func (l *Leader) StartJob() {
-	//TODO: accept rainstorm invocation parameters if provided and update leader struct with new params
+func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error) {
 
 	l.mu.Lock()
 	if l.jobInitialized {
 		l.mu.Unlock()
 		log.Println("[leader] StartJob: job already initialized, ignoring")
-		return
+		return l.RainstormConfig, nil
 	}
+
+	l.RainstormConfig.NStages = cfg.NStages
+	// Iterate through cfg.TasksPerStage to set TasksPerStage
+	for s := 0; s < cfg.NStages; s++ {
+		l.TasksPerStage[s] = cfg.NTasksPerStage
+	}
+	l.RainstormConfig.JobConfig = cfg.JobConfig
+
 	l.jobInitialized = true
 
 	// oldTaskMap is empty at first job start
@@ -119,6 +129,7 @@ func (l *Leader) StartJob() {
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
 	log.Println("[leader] StartJob: initial tasks started")
+	return l.RainstormConfig, nil
 }
 
 // UpdateWorkersFromMembership is called when there is a change in membership
@@ -182,7 +193,7 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 }
 
 // ----------------------- Task failure handling ----------------------
-func (l *Leader) OnTaskFailed(req core.TaskFailedRequest) error {
+func (l *Leader) HandleTaskFailed(req core.TaskFailedRequest) error {
 	log.Printf("[leader] received task_failed: task=%+v worker=%+v reason=%s\n",
 		req.TaskID, req.WorkerInfo, req.Reason)
 
@@ -288,7 +299,7 @@ func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
 
 	// Bootstrap case: no tasks yet -> assign all configured tasks to this worker
 	if totalTasks == 0 {
-		for stage := 0; stage < l.NStages; stage++ {
+		for stage := 0; stage < l.RainstormConfig.NStages; stage++ {
 			numTasks := l.TasksPerStage[stage]
 			if numTasks <= 0 {
 				continue
@@ -639,7 +650,7 @@ func (l *Leader) InitTasks() {
 
 	wIdx := 0
 
-	for stage := 0; stage < l.NStages; stage++ {
+	for stage := 0; stage < l.RainstormConfig.NStages; stage++ {
 		numTasks := l.TasksPerStage[stage]
 		if numTasks <= 0 {
 			continue
@@ -657,6 +668,29 @@ func (l *Leader) InitTasks() {
 	}
 
 	l.taskMapVersion.Add(1) // increment version
+}
+
+// ---------------------- User helpers ----------------------
+
+func (l *Leader) KillTask(t core.TaskID) error {
+	log.Printf("[leader] received kill task request for task %+v\n", t)
+
+	updates := []core.TaskUpdate{
+		{
+			TaskID: t,
+			Status: core.TaskStatusFailed,
+		},
+	}
+
+	l.ApplyUpdates(updates)
+	return nil
+}
+
+func (l *Leader) GetTaskMap() (core.TaskMapPayload, int64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return core.TaskMapPayload{}, l.taskMapVersion.Load(), nil
 }
 
 // ---------------------- Diff + planning ----------------------
@@ -700,7 +734,7 @@ func (l *Leader) buildPlan(
 		t := core.TaskID{Stage: k.stage, Index: k.idx}
 
 		// look up operator/args from JobConfig for this stage
-		sc, ok := l.JobConfig.Stages[t.Stage]
+		sc, ok := l.RainstormConfig.JobConfig.Stages[t.Stage]
 		if !ok {
 			log.Println("[leader] buildPlan: no stage config found for stage", t.Stage)
 			continue
