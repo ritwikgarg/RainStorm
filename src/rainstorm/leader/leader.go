@@ -259,6 +259,8 @@ func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
 		}
 		log.Printf("[leader] bootstrap: assigned all tasks to new worker %s\n",
 			generic_utils.ResolveDNSFromIP(newWorker.NodeID.NodeIDToString()))
+
+		l.httpClient.BroadcastTaskMap(l.cloneWorkersWithoutLock(), l.cloneTaskMapWithoutLock(), int(l.taskMapVersion.Load()))
 		return
 	}
 
