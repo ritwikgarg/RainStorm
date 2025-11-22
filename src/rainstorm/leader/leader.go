@@ -190,7 +190,7 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	l.mu.Unlock()
 
 	// Log task map after updates
-	log.Printf(generic_utils.Yellow + "\n[leader] taskMap after applying updates:\n" + generic_utils.Reset)
+	log.Printf(generic_utils.Yellow + "[leader] taskMap after applying updates:\n" + generic_utils.Reset)
 	for stage, tasks := range newTaskMap {
 		log.Printf("[leader] stage %d:\n", stage)
 		for taskID, workerInfo := range tasks {
@@ -203,8 +203,8 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 
 // ---------------------- Worker join / leave ----------------------
 
-// handleWorkerJoinLocked assumes l.mu is already held.
-// It keeps existing assignments and only moves minimal tasks to the new worker.
+// handleWorkerJoinWithoutLock assumes l.mu is already held.
+// New version: rebalance across ALL stages globally, not per-stage.
 func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 	newWorker, ok := l.workers[workerInfo.NodeID]
 	if !ok {
@@ -212,122 +212,170 @@ func (l *Leader) handleWorkerJoinWithoutLock(workerInfo core.WorkerInfo) {
 		return
 	}
 
-	// Rebalance each stage individually
-	for stage := 0; stage < l.NStages; stage++ {
-		l.rebalanceStageOnWorkerJoinWithoutLock(stage, newWorker)
-	}
+	l.rebalanceOnWorkerJoinWithoutLock(newWorker)
 }
 
-// rebalanceStageOnWorkerJoinWithoutLock adjusts assignments for one stage only.
-// It only moves tasks from existing workers to newWorker until counts are balanced (max-min <= 1).
-func (l *Leader) rebalanceStageOnWorkerJoinWithoutLock(stage int, newWorker core.WorkerInfo) {
+// rebalanceOnWorkerJoinWithoutLock redistributes tasks across ALL stages
+// so that total tasks per worker are as balanced as possible.
+// It keeps existing assignments and moves a minimal set of tasks to the new worker.
+func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
+	// Build workerID -> []TaskID for all tasks across all stages
+	workerTasks := make(map[nodeid.NodeID][]core.TaskID)
+	totalTasks := 0
 
-	stageTasks, ok := l.taskMap[stage]
-	if !ok || len(stageTasks) == 0 {
-		// Bootstrap case: no tasks assigned yet for this stage to any worker
-		numTasks := l.TasksPerStage[stage]
-		if numTasks <= 0 {
-			log.Println("No tasks configured for stage", stage)
-			return
+	for stage, stageTasks := range l.taskMap {
+		for tIdx, w := range stageTasks {
+			workerTasks[w.NodeID] = append(workerTasks[w.NodeID], core.TaskID{
+				Stage: stage,
+				Index: tIdx,
+			})
+			totalTasks++
 		}
+	}
 
-		if !ok {
-			stageTasks = make(map[int]core.WorkerInfo, numTasks)
-			l.taskMap[stage] = stageTasks
+	// Bootstrap case: no tasks yet -> assign all configured tasks to this worker
+	if totalTasks == 0 {
+		for stage := 0; stage < l.NStages; stage++ {
+			numTasks := l.TasksPerStage[stage]
+			if numTasks <= 0 {
+				continue
+			}
+			if _, ok := l.taskMap[stage]; !ok {
+				l.taskMap[stage] = make(map[int]core.WorkerInfo, numTasks)
+			}
+			for tIdx := 0; tIdx < numTasks; tIdx++ {
+				l.taskMap[stage][tIdx] = newWorker
+			}
 		}
-
-		for tIdx := 0; tIdx < numTasks; tIdx++ {
-			stageTasks[tIdx] = newWorker
-		}
-		log.Printf("[leader] assigned %d tasks in stage %d to new worker %v\n",
-			numTasks, stage, newWorker.NodeID)
+		log.Printf("[leader] bootstrap: assigned all tasks to new worker %s\n",
+			generic_utils.ResolveDNSFromIP(newWorker.NodeID.NodeIDToString()))
 		return
 	}
 
-	// workerID -> list of task indices
-	workerTasks := make(map[nodeid.NodeID][]int)
-	for tIdx, w := range stageTasks {
-		workerTasks[w.NodeID] = append(workerTasks[w.NodeID], tIdx)
-	}
-	// Ensure newWorker is in the map
-	if _, exists := workerTasks[newWorker.NodeID]; !exists {
-		workerTasks[newWorker.NodeID] = []int{}
+	// Make sure all workers are present in the map (even if empty)
+	for wid := range l.workers {
+		if _, ok := workerTasks[wid]; !ok {
+			workerTasks[wid] = nil
+		}
 	}
 
-	// counts for number of tasks per worker for this stage
+	numWorkers := len(workerTasks)
+	if numWorkers == 0 {
+		return
+	}
+
+	// Target loads
+	targetLow := totalTasks / numWorkers
+	targetHigh := (totalTasks + numWorkers - 1) / numWorkers // ceil
+	targetForNew := targetHigh                               // give new worker up to ceil
+
+	// Compute current counts
 	counts := make(map[nodeid.NodeID]int)
 	for wid, tasks := range workerTasks {
 		counts[wid] = len(tasks)
 	}
 
-	for {
-		var maxW, minW nodeid.NodeID
-		maxCount := -1
-		minCount := int(^uint(0) >> 1) // max int
+	log.Printf("[leader] global rebalance on worker join: totalTasks=%d, numWorkers=%d, targetLow=%d, targetHigh=%d\n",
+		totalTasks, numWorkers, targetLow, targetHigh)
 
+	// Move tasks from heaviest workers to the new worker until it's at targetForNew
+	for {
+		newCount := counts[newWorker.NodeID]
+		if newCount >= targetForNew {
+			break
+		}
+
+		// find heaviest donor (excluding newWorker)
+		var donor nodeid.NodeID
+		maxCount := -1
 		for wid, c := range counts {
+			if wid == newWorker.NodeID {
+				continue
+			}
 			if c > maxCount {
 				maxCount = c
-				maxW = wid
-			}
-			if c < minCount {
-				minCount = c
-				minW = wid
+				donor = wid
 			}
 		}
 
-		log.Println("Rebalance stage", stage, "maxW:", generic_utils.ResolveDNSFromIP(maxW.NodeIDToString()), "maxCount:", maxCount, "minW:", generic_utils.ResolveDNSFromIP(minW.NodeIDToString()), "minCount:", minCount)
-
-		if maxCount-minCount <= 1 {
-			log.Println("Rebalance now optimal for stage", stage)
-			break
-		}
-		if maxW == newWorker.NodeID {
-			log.Println("Max worker is the new worker, stopping rebalance")
+		// No donor with more than targetLow tasks => we're close enough
+		if donor == (nodeid.NodeID{}) || maxCount <= targetLow {
 			break
 		}
 
-		tasksFromMax := workerTasks[maxW]
-		if len(tasksFromMax) == 0 {
-			log.Println("No tasks to move from maxW:", generic_utils.ResolveDNSFromIP(maxW.NodeIDToString()))
+		tasksFromDonor := workerTasks[donor]
+		if len(tasksFromDonor) == 0 {
 			break
 		}
 
-		// pop one task from maxW
-		tIdx := tasksFromMax[len(tasksFromMax)-1]
-		workerTasks[maxW] = tasksFromMax[:len(tasksFromMax)-1]
-		workerTasks[newWorker.NodeID] = append(workerTasks[newWorker.NodeID], tIdx)
+		// pop one task from donor
+		t := tasksFromDonor[len(tasksFromDonor)-1]
+		workerTasks[donor] = tasksFromDonor[:len(tasksFromDonor)-1]
+		workerTasks[newWorker.NodeID] = append(workerTasks[newWorker.NodeID], t)
 
-		counts[maxW]--
+		counts[donor]--
 		counts[newWorker.NodeID]++
+
+		log.Printf("[leader] moved task %+v from %s to new worker %s (donorCount=%d, newCount=%d)\n",
+			t, generic_utils.ResolveDNSFromIP(donor.NodeIDToString()),
+			generic_utils.ResolveDNSFromIP(newWorker.NodeID.NodeIDToString()),
+			counts[donor], counts[newWorker.NodeID])
 	}
 
-	// write back new assignments
+	// Write assignments back into taskMap
+	for stage := range l.taskMap {
+		// we'll reset each stage based on workerTasks
+		l.taskMap[stage] = make(map[int]core.WorkerInfo)
+	}
+
 	for wid, tasks := range workerTasks {
 		wInfo, ok := l.workers[wid]
 		if !ok {
-			// worker disappeared mid-rebalance, ignore for now
-			log.Println("Worker", generic_utils.ResolveDNSFromIP(wid.NodeIDToString()), "not found during rebalance, skipping")
+			log.Printf("[leader] worker %s disappeared during rebalance, skipping\n",
+				generic_utils.ResolveDNSFromIP(wid.NodeIDToString()))
 			continue
 		}
-		for _, tIdx := range tasks {
-			stageTasks[tIdx] = wInfo
+		for _, t := range tasks {
+			if _, ok := l.taskMap[t.Stage]; !ok {
+				l.taskMap[t.Stage] = make(map[int]core.WorkerInfo)
+			}
+			l.taskMap[t.Stage][t.Index] = wInfo
 		}
 	}
-	l.taskMap[stage] = stageTasks // update the task map for this stage
 
-	// Log taskMap
-	log.Printf("taskMap after rebalance for stage %d: %+v\n", stage, l.taskMap[stage])
-	// Print all workers for this stage and their tasks
+	// Debug: print final distribution
 	for wid, tasks := range workerTasks {
-		log.Printf("Worker %s has tasks %v in stage %d\n", generic_utils.ResolveDNSFromIP(wid.NodeIDToString()), tasks, stage)
+		log.Printf("[leader] worker %s has %d tasks globally: %+v\n",
+			generic_utils.ResolveDNSFromIP(wid.NodeIDToString()), len(tasks), tasks)
 	}
-	log.Println()
 }
 
 // handleWorkerLeaveWithoutLock assumes l.mu is held.
+// Global-balancing version: uses global counts across all stages.
 func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
-	// For each stage, collect orphan tasks that were on this worker.
+	// Build global counts of tasks per worker (excluding the leaving worker).
+	globalCounts := make(map[nodeid.NodeID]int)
+
+	for _, stageTasks := range l.taskMap {
+		for _, w := range stageTasks {
+			if w.NodeID == workerInfo.NodeID {
+				continue
+			}
+			globalCounts[w.NodeID]++
+		}
+	}
+
+	// Ensure all remaining workers are present in counts (even if 0).
+	for wid := range l.workers {
+		if wid == workerInfo.NodeID {
+			continue
+		}
+		if _, ok := globalCounts[wid]; !ok {
+			globalCounts[wid] = 0
+		}
+	}
+
+	// Now, for each stage, collect orphans and reassign based on globalCounts.
 	for stage, stageTasks := range l.taskMap {
 		orphanTasks := []int{}
 		for tIdx, w := range stageTasks {
@@ -336,35 +384,15 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 			}
 		}
 		if len(orphanTasks) == 0 {
-			log.Println("No orphan tasks found for worker", workerInfo.NodeID)
 			continue
 		}
 
-		// Precompute counts for this stage
-		counts := make(map[nodeid.NodeID]int)
-		for _, w := range stageTasks {
-			if w.NodeID == workerInfo.NodeID {
-				continue
-			}
-			counts[w.NodeID]++
-		}
-
-		// Ensure all remaining workers are in counts (even if 0)
-		for wid := range l.workers {
-			if wid == workerInfo.NodeID { // Check if needed
-				continue
-			}
-			if _, ok := counts[wid]; !ok {
-				counts[wid] = 0
-			}
-		}
-
-		// Reassign each orphan to the least-loaded worker
 		for _, tIdx := range orphanTasks {
-			// find least-loaded worker
+			// Pick globally least-loaded worker.
 			var best nodeid.NodeID
 			bestCount := int(^uint(0) >> 1) // max int
-			for wid, c := range counts {
+
+			for wid, c := range globalCounts {
 				if wid == workerInfo.NodeID {
 					continue
 				}
@@ -373,24 +401,24 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 					bestCount = c
 				}
 			}
+
 			if best == (nodeid.NodeID{}) {
-				// should not happen if there are workers
 				log.Println("No suitable worker found to reassign orphaned task", tIdx, "in stage", stage)
 				continue
 			}
+
 			wInfo := l.workers[best]
-			stageTasks[tIdx] = wInfo
-			counts[best]++
+			stageTasks[tIdx] = wInfo // reassign the orphan
+			globalCounts[best]++     // update global load
 		}
-		l.taskMap[stage] = stageTasks // Actually update the task map per stage
+		l.taskMap[stage] = stageTasks
 	}
 }
 
 // ---------------------- Task join / leave / failure ----------------------
 
-// handleTaskJoinWithoutLock assigns a new logical task to the least-loaded worker.
-// Assumes l.mu already held.
-// Called only during autoscale UP.
+// handleTaskJoinWithoutLock assigns a new logical task to the globally least-loaded worker.
+// Assumes l.mu already held. Used only during autoscale UP.
 func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	// Ensure stage map exists
 	if _, ok := l.taskMap[t.Stage]; !ok {
@@ -405,28 +433,28 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	}
 
 	if len(l.workers) == 0 {
-		// No workers available
 		log.Println("No workers available to assign task", t)
 		return
 	}
 
-	// Count tasks per worker for this stage
-	counts := make(map[nodeid.NodeID]int)
-	for _, w := range l.taskMap[t.Stage] {
-		counts[w.NodeID]++
+	// Build global counts across ALL stages.
+	globalCounts := make(map[nodeid.NodeID]int)
+	for _, stageTasks := range l.taskMap {
+		for _, w := range stageTasks {
+			globalCounts[w.NodeID]++
+		}
 	}
-
-	// Ensure all workers are present in counts
+	// Ensure all workers are present.
 	for wid := range l.workers {
-		if _, ok := counts[wid]; !ok {
-			counts[wid] = 0
+		if _, ok := globalCounts[wid]; !ok {
+			globalCounts[wid] = 0
 		}
 	}
 
-	// Choose least-loaded worker
+	// Choose globally least-loaded worker.
 	var best nodeid.NodeID
 	bestCount := int(^uint(0) >> 1)
-	for wid, c := range counts {
+	for wid, c := range globalCounts {
 		if c < bestCount {
 			best = wid
 			bestCount = c
@@ -442,26 +470,25 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 }
 
 // handleTaskFailureWithoutLock handles a killed task: it reassigns the same
-// logical TaskID to (possibly) another worker. It also returns an "oldTaskMap"
+// logical TaskID to (possibly) another worker. It returns an "oldTaskMap"
 // snapshot taken after deleting the task but before reassigning, so the diff
 // will always see a change and trigger RPC even if the task is restarted on the same worker.
 func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]core.WorkerInfo {
 	stageTasks, ok := l.taskMap[t.Stage]
 	if !ok {
-		// nothing tracked for this stage yet
 		log.Println("No tasks tracked for stage", t.Stage)
 		return nil
 	}
 
 	_, ok = stageTasks[t.Index]
 	if !ok {
-		// no record of this task; nothing to do
 		log.Println("No record of task", t, "in stage", t.Stage)
 		return nil
 	}
 
-	// Remove the old assignment (we'll reassign it)
+	// Remove the old assignment (we'll reassign it).
 	delete(stageTasks, t.Index)
+	l.taskMap[t.Stage] = stageTasks
 
 	// We do this because it is possible that the task gets reassigned to the same worker.
 	// Because of this it is possible that the diff computed in CallRPCs does not detect a change.
@@ -473,22 +500,24 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 		return oldSnapshot
 	}
 
-	// Count tasks per worker for THIS stage, after removing the old assignment
-	counts := make(map[nodeid.NodeID]int)
-	for _, w := range stageTasks {
-		counts[w.NodeID]++
+	// Build global counts across ALL stages after removal.
+	globalCounts := make(map[nodeid.NodeID]int)
+	for _, sTasks := range l.taskMap {
+		for _, w := range sTasks {
+			globalCounts[w.NodeID]++
+		}
 	}
-	// Ensure every worker is present in counts (with 0)
+	// Ensure every worker is present (with 0).
 	for wid := range l.workers {
-		counts[wid] = 0 // default 0 if not present
+		if _, ok := globalCounts[wid]; !ok {
+			globalCounts[wid] = 0
+		}
 	}
 
-	// Pick the least-loaded worker
+	// Pick globally least-loaded worker.
 	var best nodeid.NodeID
-	bestCount := int(^uint(0) >> 1) // max int
-	for wid, c := range counts {
-		// If we *don't* want to restart on the same worker, skip:
-		// if wid == oldWorker.NodeID { continue }
+	bestCount := int(^uint(0) >> 1)
+	for wid, c := range globalCounts {
 		if c < bestCount {
 			best = wid
 			bestCount = c
@@ -502,7 +531,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 
 	newWorkerInfo := l.workers[best]
 
-	// Update the mapping: this logical task still exists, just moved
+	// Update the mapping: this logical task still exists, just moved/restarted.
 	stageTasks[t.Index] = newWorkerInfo
 	l.taskMap[t.Stage] = stageTasks
 
