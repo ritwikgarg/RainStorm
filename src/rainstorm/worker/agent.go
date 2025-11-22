@@ -68,9 +68,9 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 // StopTask stops a TaskRuntime and removes it from the map.
 func (a *Agent) StopTask(t core.StopTaskRequest) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	tr, ok := a.tasks[t.TaskID]
+	a.mu.Unlock()
+
 	if !ok {
 		log.Printf(generic_utils.Red+"[worker-agent] StopTask: no such task %+v\n"+generic_utils.Reset, t)
 		return nil
@@ -81,9 +81,8 @@ func (a *Agent) StopTask(t core.StopTaskRequest) error {
 		return fmt.Errorf("failed to stop task runtime: %w", err)
 	}
 
-	delete(a.tasks, t.TaskID)
-	// Log success
-	log.Printf(generic_utils.Blue+"[worker-agent] stopped task %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
+	// Do NOT delete here; handleTaskExit will clean up.
+	log.Printf(generic_utils.Blue+"[worker-agent] StopTask: requested stop for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
 	return nil
 }
 
@@ -96,11 +95,11 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 
 	if wasStopping {
 		// This was a deliberate Stop(); don't treat as failure.
+		log.Printf(generic_utils.Orange+"[worker-agent] task %+v exited due to Stop()\n"+generic_utils.Reset, taskID)
 		return
 	}
 
 	if exitErr == nil {
-		// Clean exit; don't need to notify leader since error not raised and response gets sent to leader via the http client.
 		log.Printf(generic_utils.Orange+"[worker-agent] task %+v exited cleanly\n"+generic_utils.Reset, taskID)
 		return
 	}

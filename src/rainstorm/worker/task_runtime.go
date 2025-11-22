@@ -109,7 +109,11 @@ func (tr *TaskRuntime) Start() error {
 		tr.mu.Unlock()
 
 		if err != nil {
-			log.Printf(generic_utils.Red+"[task-runtime] task %+v exited with error: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
+			if wasStopping {
+				log.Printf(generic_utils.Orange+"[task-runtime] task %+v exited due to leader request\n"+generic_utils.Reset, tr.req.TaskID)
+			} else {
+				log.Printf(generic_utils.Red+"[task-runtime] task %+v exited with error: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
+			}
 		} else {
 			log.Printf(generic_utils.Orange+"[task-runtime] task %+v exited cleanly\n"+generic_utils.Reset, tr.req.TaskID)
 		}
@@ -164,10 +168,18 @@ func (tr *TaskRuntime) Stop() error {
 	}
 	tr.stopping = true // marks as stopping to show intentional exit
 	cmd := tr.cmd
+	stdin := tr.stdinPipe
+	input := tr.input
 	tr.mu.Unlock()
 
-	// TODO: make sure the task dies only affter it has written all outputs on HyDFS
-	// You could implement a more graceful shutdown; for now just kill it.
+	// Stop feeding the process
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if input != nil {
+		close(input) // stdinWriterLoop will end
+	}
+
 	if err := cmd.Process.Kill(); err != nil {
 		log.Printf(generic_utils.Red+"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
 		return fmt.Errorf("failed to kill task process: %w", err)
