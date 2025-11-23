@@ -20,14 +20,16 @@ type FailTaskRequest struct {
 
 // StopTaskResponse is the worker's reply.
 type StopTaskResponse struct {
-	OK  bool   `json:"ok"`
-	Err string `json:"err,omitempty"`
+	OK         bool       `json:"ok"`
+	Err        string     `json:"err,omitempty"`
+	WorkerInfo WorkerInfo `json:"worker_info"`
 }
 
 // StartTaskResponse is the worker's reply.
 type StartTaskResponse struct {
-	OK  bool   `json:"ok"`
-	Err string `json:"err,omitempty"`
+	WorkerInfo WorkerInfo `json:"worker_info"`
+	OK         bool       `json:"ok"`
+	Err        string     `json:"err,omitempty"`
 }
 
 // UpdateRoutingRequest pushes a new routing table to a worker.

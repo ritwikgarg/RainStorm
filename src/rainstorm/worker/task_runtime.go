@@ -11,17 +11,21 @@ import (
 	generic_utils "rainstorm-g33/utils"
 	"strings"
 	"sync"
+	"time"
 )
 
 // TaskRuntime represents one logical task process (stage, index) on this worker.
 type TaskRuntime struct {
-	req       core.StartTaskRequest
-	cmd       *exec.Cmd
-	mu        sync.Mutex
-	input     chan core.Tuple
-	closed    chan struct{}
-	stopping  bool
-	binaryDir string
+	req                  core.StartTaskRequest
+	cmd                  *exec.Cmd
+	mu                   sync.Mutex
+	ProcessId            int
+	LocalLogFile         *os.File
+	input                chan core.Tuple
+	closed               chan struct{}
+	stopping             bool
+	binaryDir            string
+	RainstormLocalLogDir string
 
 	//change
 	stdinPipe  io.WriteCloser
@@ -33,13 +37,14 @@ type TaskRuntime struct {
 }
 
 // NewTaskRuntime constructs a TaskRuntime but does not start the process yet.
-func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), binaryDir string) *TaskRuntime {
+func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), binaryDir string, localLogDir string) *TaskRuntime {
 	return &TaskRuntime{
-		req:       req,
-		input:     make(chan core.Tuple, 1024),
-		closed:    make(chan struct{}),
-		onExit:    onExit,
-		binaryDir: binaryDir,
+		req:                  req,
+		input:                make(chan core.Tuple, 1024),
+		closed:               make(chan struct{}),
+		onExit:               onExit,
+		binaryDir:            binaryDir,
+		RainstormLocalLogDir: localLogDir,
 	}
 }
 
@@ -93,7 +98,20 @@ func (tr *TaskRuntime) Start() error {
 		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
 	}
 
-	log.Printf("[task-runtime] operator PID: %d\n", tr.cmd.Process.Pid)
+	tr.ProcessId = tr.cmd.Process.Pid
+	log.Printf("[task-runtime] operator PID: %d\n", tr.ProcessId)
+
+	// Create a log file for this task's logs with timestamp
+	logFilePath := fmt.Sprintf("%s/task_%d_%d_%d.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.Index, time.Now().Unix())
+	logFile, err := os.Create(logFilePath)
+	if err != nil {
+		return fmt.Errorf("failed to create log file %s: %w", logFilePath, err)
+	}
+	tr.LocalLogFile = logFile
+	log.Printf("[task-runtime] created local log file: %s\n", tr.LocalLogFile.Name())
+
+	// Write header to log file
+	_, _ = fmt.Fprintf(tr.LocalLogFile, "Log file created for task: %+v running on PID: %d at: %s\n\n", tr.req.TaskID, tr.ProcessId, time.Now().Format(time.RFC3339))
 
 	// ---- READER GOROUTINE ----
 	go tr.stdoutReaderLoop()
@@ -111,9 +129,11 @@ func (tr *TaskRuntime) Start() error {
 
 		if err != nil {
 			if wasStopping {
-				log.Printf(generic_utils.Orange+"[task-runtime] task %+v exited due to leader request\n"+generic_utils.Reset, tr.req.TaskID)
+				_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited due to leader request at: %d\n", tr.req.TaskID, tr.ProcessId, time.Now().Unix())
+				log.Printf(generic_utils.Orange+"[task-runtime] task %+v running on PID:%d exited due to leader request at: %d\n"+generic_utils.Reset, tr.req.TaskID, tr.ProcessId, time.Now().Unix())
 			} else {
-				log.Printf(generic_utils.Red+"[task-runtime] task %+v exited with error: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
+				_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited with error: %v at: %d\n", tr.req.TaskID, tr.ProcessId, err, time.Now().Unix())
+				log.Printf(generic_utils.Red+"[task-runtime] task %+v running on PID:%d exited with error: %v at: %d\n"+generic_utils.Reset, tr.req.TaskID, tr.ProcessId, err, time.Now().Unix())
 			}
 		} else {
 			log.Printf(generic_utils.Orange+"[task-runtime] task %+v exited cleanly\n"+generic_utils.Reset, tr.req.TaskID)
@@ -125,6 +145,7 @@ func (tr *TaskRuntime) Start() error {
 		close(tr.closed)
 	}()
 
+	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] started task: %+v with operator=%s running on PID: %d at: %s\n\n", tr.req.TaskID, tr.req.Operator, tr.ProcessId, time.Now().Format(time.RFC3339))
 	log.Printf(generic_utils.Green+"[task-runtime] started task %+v with operator=%s\n\n"+generic_utils.Reset, tr.req.TaskID, tr.req.Operator)
 	return nil
 }

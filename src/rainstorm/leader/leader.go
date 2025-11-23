@@ -449,7 +449,7 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 	}
 
 	// Now, for each stage, collect orphans and reassign based on globalCounts.
-	for stage, stageTasks := range l.taskMap {
+	for stage, stageTasks := range l.taskMap { // pointer to taskMap[stage]
 		orphanTasks := []int{}
 		for tIdx, w := range stageTasks {
 			if w.NodeID == workerInfo.NodeID {
@@ -484,7 +484,6 @@ func (l *Leader) handleWorkerLeaveWithoutLock(workerInfo core.WorkerInfo) {
 			stageTasks[tIdx] = wInfo // reassign the orphan
 			globalCounts[best]++     // update global load
 		}
-		l.taskMap[stage] = stageTasks
 	}
 }
 
@@ -547,7 +546,7 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 // snapshot taken after deleting the task but before reassigning, so the diff
 // will always see a change and trigger RPC even if the task is restarted on the same worker.
 func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]core.WorkerInfo {
-	stageTasks, ok := l.taskMap[t.Stage]
+	stageTasks, ok := l.taskMap[t.Stage] // pointer to taskMap[stage]
 	if !ok {
 		log.Println("No tasks tracked for stage", t.Stage)
 		return nil
@@ -606,7 +605,6 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 
 	// Update the mapping: this logical task still exists, just moved/restarted.
 	stageTasks[t.Index] = newWorkerInfo
-	l.taskMap[t.Stage] = stageTasks
 
 	return oldSnapshot
 }
@@ -614,7 +612,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 // handleTaskLeaveWithoutLock removes a logical task from the map.
 // Used only for autoscale DOWN, not for failure.
 func (l *Leader) handleTaskLeaveWithoutLock(t core.TaskID) {
-	stageTasks, ok := l.taskMap[t.Stage]
+	stageTasks, ok := l.taskMap[t.Stage] // pointer to taskMap[stage]
 	if !ok {
 		return
 	}
@@ -848,12 +846,12 @@ func (l *Leader) CallRPCs(
 	results := l.httpClient.SendPlan(plan)
 
 	// Handle failures: revert the taskMap for actions that failed.
-	l.rollbackFailedActions(oldTaskMap, newTaskMap, results)
+	l.rollbackFailedActions(oldTaskMap, results)
 }
 
 // rollbackFailedActions reverts l.taskMap for any actions that failed in results.
 func (l *Leader) rollbackFailedActions(
-	oldMap, newMap map[int]map[int]core.WorkerInfo,
+	oldMap map[int]map[int]core.WorkerInfo,
 	results []client.ActionResult,
 ) {
 	l.mu.Lock()
@@ -861,6 +859,12 @@ func (l *Leader) rollbackFailedActions(
 
 	for _, res := range results {
 		if res.Err == nil {
+			// Action succeeded update taskMap with result
+			if res.Action.Action == client.ActionStart {
+				log.Printf("[leader] action succeeded: started task %+v on worker %s running on PID: %d using local log file name: %s\n",
+					res.Action.Task, generic_utils.ResolveDNSFromIP(res.Action.Worker.NodeID.NodeIDToString()), res.Action.Worker.ProcessID, res.Action.Worker.LocalLogFileName)
+				l.taskMap[res.Action.Task.Stage][res.Action.Task.Index] = res.Action.Worker
+			}
 			continue
 		}
 

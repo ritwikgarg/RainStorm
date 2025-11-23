@@ -13,7 +13,9 @@ type TaskID struct {
 
 // WorkerInfo describes a worker VM running the rainstorm daemon.
 type WorkerInfo struct {
-	NodeID nodeid.NodeID `json:"node_id"` // unique node identifier
+	NodeID           nodeid.NodeID `json:"node_id"` // unique node identifier
+	ProcessID        int           `json:"process_id"`
+	LocalLogFileName string        `json:"local_log_file_name"`
 }
 
 type TaskStatus string

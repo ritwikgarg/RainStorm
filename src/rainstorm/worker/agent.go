@@ -48,7 +48,7 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 }
 
 // StartTask creates (or restarts) a TaskRuntime and starts it.
-func (a *Agent) StartTask(req core.StartTaskRequest) error {
+func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -58,38 +58,48 @@ func (a *Agent) StartTask(req core.StartTaskRequest) error {
 	}
 
 	// Pass a callback so TaskRuntime can notify us on exit.
-	tr := NewTaskRuntime(req, a.handleTaskExit, a.Config.RainstormBinaryDir)
+	tr := NewTaskRuntime(req, a.handleTaskExit, a.Config.RainstormBinaryDir, a.Config.RainstormLocalLogDir)
 	if err := tr.Start(); err != nil {
 		log.Printf(generic_utils.Red+"[worker-agent] failed to start task runtime: %v\n"+generic_utils.Reset, err)
-		return fmt.Errorf("failed to start task runtime: %w", err)
+		return core.WorkerInfo{}, fmt.Errorf("failed to start task runtime: %w", err)
 	}
 
 	a.tasks[req.TaskID] = tr
 
 	// Log success
 	log.Printf(generic_utils.Blue+"[worker-agent] started task %+v on worker %v\n\n"+generic_utils.Reset, req.TaskID, a.self.NodeID)
-	return nil
+	response := core.WorkerInfo{
+		NodeID:           a.self.NodeID,
+		ProcessID:        tr.ProcessId,
+		LocalLogFileName: tr.LocalLogFile.Name(),
+	}
+	return response, nil
 }
 
 // StopTask stops a TaskRuntime and removes it from the map.
-func (a *Agent) StopTask(t core.StopTaskRequest) error {
+func (a *Agent) StopTask(t core.StopTaskRequest) (core.WorkerInfo, error) {
 	a.mu.Lock()
 	tr, ok := a.tasks[t.TaskID]
 	a.mu.Unlock()
 
 	if !ok {
 		log.Printf(generic_utils.Red+"[worker-agent] StopTask: no such task %+v\n"+generic_utils.Reset, t)
-		return nil
+		return core.WorkerInfo{}, nil
 	}
 
 	if err := tr.Stop(); err != nil {
 		log.Printf(generic_utils.Red+"[worker-agent] failed to stop task runtime: %v\n"+generic_utils.Reset, err)
-		return fmt.Errorf("failed to stop task runtime: %w", err)
+		return core.WorkerInfo{}, fmt.Errorf("failed to stop task runtime: %w", err)
 	}
 
+	response := core.WorkerInfo{
+		NodeID:           a.self.NodeID,
+		ProcessID:        tr.ProcessId,
+		LocalLogFileName: tr.LocalLogFile.Name(),
+	}
 	// Do NOT delete here; handleTaskExit will clean up.
 	log.Printf(generic_utils.Blue+"[worker-agent] StopTask: requested stop for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
-	return nil
+	return response, nil
 }
 
 func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {

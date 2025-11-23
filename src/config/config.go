@@ -24,14 +24,10 @@ const (
 // Full, node-local config (bootstrap + cluster knobs).
 type Config struct {
 	// ------------- Rainstorm configuration ---------------
-	RainstormHTTP      string               `json:"rainstorm_http"`       // ":15000" or "ip:port"
-	RainstormConfig    core.RainstormConfig `json:"rainstorm_config"`     // rainstorm job config
-	RainstormBinaryDir string               `json:"rainstorm_binary_dir"` // directory for rainstorm operator binaries
-	// NStages            int                  `json:"n_stages"`             // number of stages in the dataflow
-	// NTasksPerStage     int                  `json:"n_tasks_per_stage"`    // number of tasks per stage
-	// RainstormSourceDir string               `json:"rainstorm_source_dir"` // directory for rainstorm source files
-	// HydfsDestFileName  string               `json:"hydfs_dest_file_name"` // destination filename in hydfs for rainstorm output
-	// JobConfig          core.JobConfig       `json:"job_config"`           // full job config
+	RainstormHTTP        string               `json:"rainstorm_http"`          // ":15000" or "ip:port"
+	RainstormConfig      core.RainstormConfig `json:"rainstorm_config"`        // rainstorm job config
+	RainstormBinaryDir   string               `json:"rainstorm_binary_dir"`    // directory for rainstorm operator binaries
+	RainstormLocalLogDir string               `json:"rainstorm_local_log_dir"` // directory for rainstorm local logs on worker VMs
 
 	// ------------- HyDFS configuration -----------------
 
@@ -101,7 +97,8 @@ func Defaults() Config {
 				LowWatermark: 50,
 			},
 		},
-		RainstormBinaryDir: "/binaries",
+		RainstormBinaryDir:   "/binaries",
+		RainstormLocalLogDir: "/rainstorm_local_logs",
 
 		// ------------- HyDFS configuration -----------------
 		HydfsHTTP:         ":10010",
@@ -230,6 +227,7 @@ func LoadFromFlags() (Config, error) {
 
 	flag.StringVar(&def.RainstormConfig.RainstormSourceDir, "rainstorm-source-dir", def.RainstormConfig.RainstormSourceDir, "directory for rainstorm source files")
 	flag.StringVar(&def.RainstormBinaryDir, "rainstorm-binary-dir", def.RainstormBinaryDir, "directory for rainstorm operator binaries")
+	flag.StringVar(&def.RainstormLocalLogDir, "rainstorm-local-log-dir", def.RainstormLocalLogDir, "directory for rainstorm local logs on worker VMs")
 	flag.StringVar(&def.RainstormConfig.HydfsDestFileName, "hydfs-dest-file-name", def.RainstormConfig.HydfsDestFileName, "destination filename in hydfs for rainstorm output")
 	flag.BoolVar(&def.RainstormConfig.JobConfig.ExactlyOnce, "exactly-once", def.RainstormConfig.JobConfig.ExactlyOnce, "whether to use exactly-once processing")
 	flag.BoolVar(&def.RainstormConfig.JobConfig.Autoscale, "autoscale", def.RainstormConfig.JobConfig.Autoscale, "whether to enable autoscaling")
@@ -276,6 +274,7 @@ func LoadFromFlags() (Config, error) {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
 		def.RainstormConfig.RainstormSourceDir = "/home/mp4" + def.RainstormConfig.RainstormSourceDir
+		def.RainstormLocalLogDir = "/home/mp4" + def.RainstormLocalLogDir
 		def.RainstormBinaryDir = "/home/mp4" + def.RainstormBinaryDir
 		def.HydfsFileDir = "/home/mp4" + def.HydfsFileDir
 		def.LocalFileDir = "/home/mp4" + def.LocalFileDir

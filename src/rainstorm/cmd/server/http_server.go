@@ -14,9 +14,9 @@ import (
 // Handlers are callbacks invoked when HTTP requests arrive.
 type Handlers struct {
 	// For workers: implement OnStart, OnStop.
-	OnStart         func(core.StartTaskRequest) error
-	OnStop          func(core.StopTaskRequest) error // graceful exit
-	OnFail          func(core.FailTaskRequest) error // forceful exit
+	OnStart         func(core.StartTaskRequest) (core.WorkerInfo, error)
+	OnStop          func(core.StopTaskRequest) (core.WorkerInfo, error) // graceful exit
+	OnFail          func(core.FailTaskRequest) error                    // forceful exit
 	OnTaskMapUpdate func(core.TaskMapPayload) error
 
 	// For leader: implement OnTaskFailed.
@@ -98,7 +98,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 	// Prepare a StartTaskResponse to send back to the leader
 	var resp core.StartTaskResponse
 
-	if err := s.handlers.OnStart(req); err != nil {
+	if workerInfo, err := s.handlers.OnStart(req); err != nil {
 		http.Error(w, fmt.Sprintf("failed to start task: %v", err), http.StatusInternalServerError)
 		resp = core.StartTaskResponse{
 			OK:  false,
@@ -106,7 +106,8 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		resp = core.StartTaskResponse{
-			OK: true,
+			OK:         true,
+			WorkerInfo: workerInfo,
 		}
 	}
 
@@ -142,7 +143,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	// Prepare a StopTaskResponse to send back to the leader
 	var resp core.StopTaskResponse
 
-	if err := s.handlers.OnStop(req); err != nil {
+	if workerInfo, err := s.handlers.OnStop(req); err != nil {
 		http.Error(w, fmt.Sprintf("failed to stop task: %v", err), http.StatusInternalServerError)
 		resp = core.StopTaskResponse{
 			OK:  false,
@@ -150,7 +151,8 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		resp = core.StopTaskResponse{
-			OK: true,
+			OK:         true,
+			WorkerInfo: workerInfo,
 		}
 	}
 
@@ -159,24 +161,6 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
-}
-
-func (s *HTTPServer) handleFailTask(w http.ResponseWriter, r *http.Request) {
-
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	defer r.Body.Close()
-
-	var req core.StopTaskRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received fail_task request: %+v\n\n"+generic_utils.Reset, req)
 }
 
 func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
