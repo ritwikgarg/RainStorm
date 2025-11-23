@@ -12,6 +12,8 @@ import (
 	"rainstorm-g33/rainstorm/cmd/server"
 	"rainstorm-g33/rainstorm/core"
 	generic_utils "rainstorm-g33/utils"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -694,9 +696,15 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 		for idx := range l.taskMap[stage] {
 			workerInfo := l.taskMap[stage][idx]
 			log.Printf("[leader] checking task %+v on worker %+v\n", core.TaskID{Stage: stage, Index: idx}, workerInfo)
-			resolvedDNS := generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString())
+			resolvedDNS := strings.TrimSuffix(generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), ".")
 			log.Printf("[leader] comparing resolved DNS %s with target VMAddr %s\n", resolvedDNS, t.VMAddr)
-			if resolvedDNS == t.VMAddr {
+			// Compare resolved DNS with the requested VMAddr and PID
+			intPID, err := strconv.Atoi(t.PID)
+			if err != nil {
+				log.Printf("[leader] error converting PID %s to int: %v\n", t.PID, err)
+				return core.KilledTaskResponse{}, fmt.Errorf("error converting PID %s to int: %v", t.PID, err)
+			}
+			if resolvedDNS == t.VMAddr && intPID == workerInfo.ProcessID {
 				taskIDToKill = core.TaskID{Stage: stage, Index: idx}
 				workerID = workerInfo
 				break
