@@ -28,6 +28,7 @@ type Config struct {
 	RainstormConfig      core.RainstormConfig `json:"rainstorm_config"`        // rainstorm job config
 	RainstormBinaryDir   string               `json:"rainstorm_binary_dir"`    // directory for rainstorm operator binaries
 	RainstormLocalLogDir string               `json:"rainstorm_local_log_dir"` // directory for rainstorm local logs on worker VMs
+	RainstormDatasetDir  string               `json:"rainstorm_dataset_dir"`   // directory for rainstorm datasets
 
 	// ------------- HyDFS configuration -----------------
 
@@ -99,6 +100,7 @@ func Defaults() Config {
 		},
 		RainstormBinaryDir:   "/binaries",
 		RainstormLocalLogDir: "/rainstorm_local_logs",
+		RainstormDatasetDir:  "/rainstorm-g33/rainstorm_datasets",
 
 		// ------------- HyDFS configuration -----------------
 		HydfsHTTP:         ":10010",
@@ -274,6 +276,7 @@ func LoadFromFlags() (Config, error) {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
 		def.RainstormConfig.RainstormSourceDir = "/home/mp4" + def.RainstormConfig.RainstormSourceDir
+		def.RainstormDatasetDir = "/home/mp4" + def.RainstormDatasetDir
 		def.RainstormLocalLogDir = "/home/mp4" + def.RainstormLocalLogDir
 		def.RainstormBinaryDir = "/home/mp4" + def.RainstormBinaryDir
 		def.HydfsFileDir = "/home/mp4" + def.HydfsFileDir

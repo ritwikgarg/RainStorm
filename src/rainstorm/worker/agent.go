@@ -46,13 +46,7 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 		OnTaskMapUpdate: a.HandleTaskMapUpdate,
 	}
 
-	// Check if RainstormLocalLogDir exists, create if not
-	if _, err := os.Stat(config.RainstormLocalLogDir); os.IsNotExist(err) {
-		err := os.MkdirAll(config.RainstormLocalLogDir, os.ModePerm)
-		if err != nil {
-			log.Fatalf(generic_utils.Red+"[worker-agent] failed to create RainstormLocalLogDir %s: %v\n"+generic_utils.Reset, config.RainstormLocalLogDir, err)
-		}
-	}
+	
 
 	return a
 }
