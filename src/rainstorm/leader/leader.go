@@ -692,6 +692,7 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 	// VMAddr is a DNS name, so we need to resolve the nodeIDs in the taskMap to DNS and compare the two
 	var taskIDToKill core.TaskID
 	var workerID core.WorkerInfo
+	var found bool
 	for stage := range l.taskMap {
 		for idx := range l.taskMap[stage] {
 			workerInfo := l.taskMap[stage][idx]
@@ -705,12 +706,14 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 				return core.KilledTaskResponse{}, fmt.Errorf("error converting PID %s to int: %v", t.PID, err)
 			}
 			if resolvedDNS == t.VMAddr && intPID == workerInfo.ProcessID {
+				log.Printf("[leader] found matching task %+v on worker %+v\n", core.TaskID{Stage: stage, Index: idx}, workerInfo)
 				taskIDToKill = core.TaskID{Stage: stage, Index: idx}
 				workerID = workerInfo
+				found = true
 				break
 			}
 		}
-		if taskIDToKill != (core.TaskID{}) {
+		if found {
 			log.Printf("[leader] found task %+v to kill on VM %s\n", taskIDToKill, t.VMAddr)
 			break
 		}
