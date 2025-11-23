@@ -698,15 +698,17 @@ func (l *Leader) KillTask(t core.TaskID) error {
 	return nil
 }
 
-func (l *Leader) GetTaskMap() (core.TaskMapPayload, int64, error) {
+func (l *Leader) GetTaskMap() (core.TaskMapPayload, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	currentTaskMap := l.cloneTaskMapWithoutLock()
 
 	return core.TaskMapPayload{
-		TaskMap: currentTaskMap,
-	}, l.taskMapVersion.Load(), nil
+		TaskMap:        currentTaskMap,
+		TaskMapVersion: l.taskMapVersion.Load(),
+		Stages:         l.RainstormConfig.JobConfig.Stages,
+	}, nil
 }
 
 // ---------------------- Diff + planning ----------------------

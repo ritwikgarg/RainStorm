@@ -25,7 +25,7 @@ type Handlers struct {
 	// For user -> leader: implement StartRainstorm, KillTask, GetTaskMap.
 	OnStartRainstorm func(core.RainstormConfig) (core.RainstormConfig, error)
 	OnKillTask       func(core.TaskID) error
-	OnGetTaskMap     func() (core.TaskMapPayload, int64, error)
+	OnGetTaskMap     func() (core.TaskMapPayload, error)
 }
 
 // Server wraps an http.Server and exposes /start_task, /stop_task, /task_failed.
@@ -283,14 +283,11 @@ func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	taskMapPayload, version, err := s.handlers.OnGetTaskMap()
+	taskMapPayload, err := s.handlers.OnGetTaskMap()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("failed to get task map: %v", err), http.StatusInternalServerError)
 		return
 	}
-
-	// Include the version in the payload
-	taskMapPayload.TaskMapVersion = version
 
 	// Send the response to the requester
 	w.Header().Set("Content-Type", "application/json")
@@ -299,5 +296,5 @@ func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled get_task_map request (version %d)\n\n"+generic_utils.Reset, version)
+	log.Printf(generic_utils.Cyan+"[http_server] handled get_task_map request (version %d)\n\n"+generic_utils.Reset, taskMapPayload.TaskMapVersion)
 }

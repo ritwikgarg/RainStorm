@@ -280,7 +280,7 @@ func (c *client) cmdListTasks() error {
 		fmt.Printf("  Stage %d:\n", stage)
 		for taskID, workerInfo := range tasks {
 			fmt.Printf("    Task %d: | VM : %s | PID : %d | Operator: %s | Argument: %s | Local Log File: %s\n",
-				taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), workerInfo.ProcessID, c.cfg.RainstormConfig.JobConfig.Stages[stage].Operator, c.cfg.RainstormConfig.JobConfig.Stages[stage].Args, workerInfo.LocalLogFileName)
+				taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), workerInfo.ProcessID, taskMap.Stages[stage].Operator, taskMap.Stages[stage].Args, workerInfo.LocalLogFileName)
 		}
 	}
 

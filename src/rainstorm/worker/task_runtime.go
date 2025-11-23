@@ -91,7 +91,7 @@ func (tr *TaskRuntime) Start() error {
 	tr.cmd.Env = env
 
 	// Create a log file for this task's logs with timestamp
-	logFilePath := fmt.Sprintf("%s/task_%d_%d_%d.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.Index, time.Now().Unix())
+	logFilePath := fmt.Sprintf("%s/task_%d_%d_%s.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.Index, time.Now().Format(time.RFC3339Nano))
 	logFile, err := os.Create(logFilePath)
 	if err != nil {
 		return fmt.Errorf("failed to create log file %s: %w", logFilePath, err)
