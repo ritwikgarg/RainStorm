@@ -90,17 +90,6 @@ func (tr *TaskRuntime) Start() error {
 	)
 	tr.cmd.Env = env
 
-	//// Inherit stdout/stderr
-	//tr.cmd.Stdout = os.Stdout
-	//tr.cmd.Stderr = os.Stderr
-
-	if err := tr.cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
-	}
-
-	tr.ProcessId = tr.cmd.Process.Pid
-	log.Printf("[task-runtime] operator PID: %d\n", tr.ProcessId)
-
 	// Create a log file for this task's logs with timestamp
 	logFilePath := fmt.Sprintf("%s/task_%d_%d_%d.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.Index, time.Now().Unix())
 	logFile, err := os.Create(logFilePath)
@@ -109,6 +98,13 @@ func (tr *TaskRuntime) Start() error {
 	}
 	tr.LocalLogFile = logFile
 	log.Printf("[task-runtime] created local log file: %s\n", tr.LocalLogFile.Name())
+
+	if err := tr.cmd.Start(); err != nil {
+		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
+	}
+
+	tr.ProcessId = tr.cmd.Process.Pid
+	log.Printf("[task-runtime] operator PID: %d\n", tr.ProcessId)
 
 	// Write header to log file
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "Log file created for task: %+v running on PID: %d at: %s\n\n", tr.req.TaskID, tr.ProcessId, time.Now().Format(time.RFC3339))
