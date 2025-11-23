@@ -693,7 +693,9 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 	for stage := range l.taskMap {
 		for idx := range l.taskMap[stage] {
 			workerInfo := l.taskMap[stage][idx]
+			log.Printf("[leader] checking task %+v on worker %+v\n", core.TaskID{Stage: stage, Index: idx}, workerInfo)
 			resolvedDNS := generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString())
+			log.Printf("[leader] comparing resolved DNS %s with target VMAddr %s\n", resolvedDNS, t.VMAddr)
 			if resolvedDNS == t.VMAddr {
 				taskIDToKill = core.TaskID{Stage: stage, Index: idx}
 				workerID = workerInfo
