@@ -42,6 +42,7 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 	a.Handlers = server.Handlers{
 		OnStart:         a.StartTask,
 		OnStop:          a.StopTask,
+		OnKill:          a.KillTask,
 		OnTaskMapUpdate: a.HandleTaskMapUpdate,
 	}
 
@@ -111,6 +112,32 @@ func (a *Agent) StopTask(t core.StopTaskRequest) (core.WorkerInfo, error) {
 	return response, nil
 }
 
+func (a *Agent) KillTask(t core.KillTaskRequest) (core.WorkerInfo, error) {
+	a.mu.Lock()
+	tr, ok := a.tasks[t.TaskID]
+	a.mu.Unlock()
+
+	if !ok {
+		log.Printf(generic_utils.Red+"[worker-agent] KillTask: no such task %+v\n"+generic_utils.Reset, t)
+		return core.WorkerInfo{}, nil
+	}
+
+	if err := tr.Kill(); err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent] failed to kill task runtime: %v\n"+generic_utils.Reset, err)
+		return core.WorkerInfo{}, fmt.Errorf("failed to kill task runtime: %w", err)
+	}
+
+	response := core.WorkerInfo{
+		NodeID:           a.self.NodeID,
+		ProcessID:        tr.ProcessId,
+		LocalLogFileName: tr.LocalLogFile.Name(),
+	}
+	// Do NOT delete here; handleTaskExit will clean up.
+	log.Printf(generic_utils.Blue+"[worker-agent] KillTask: requested kill for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
+	return response, nil
+}
+
+// HandleTaskMapUpdate processes a new task map from the leader.
 func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

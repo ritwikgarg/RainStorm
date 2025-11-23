@@ -9,15 +9,21 @@ type StartTaskRequest struct {
 	LogPath  string   `json:"log_path"` // HyDFS log file for exactly-once
 }
 
-// StopTaskRequest is sent from leader -> worker daemon to stop a task process.
+// StopTaskRequest is sent from leader -> worker daemon to stop a task process (gracefully).
 type StopTaskRequest struct {
 	TaskID TaskID `json:"task"`
 }
 
-type FailTaskRequest struct {
+// KillTaskRequest is sent from leader -> worker to kill a task process (forcefully).
+type KillTaskRequest struct {
 	TaskID TaskID `json:"task"`
 }
 
+// KillTaskRequestFromUser is sent from user -> leader to kill a task process.
+type KillTaskRequestFromUser struct {
+	VMAddr string `json:"vm_addr"`
+	PID    string `json:"pid"`
+}
 // StopTaskResponse is the worker's reply.
 type StopTaskResponse struct {
 	OK         bool       `json:"ok"`
@@ -30,6 +36,12 @@ type StartTaskResponse struct {
 	WorkerInfo WorkerInfo `json:"worker_info"`
 	OK         bool       `json:"ok"`
 	Err        string     `json:"err,omitempty"`
+}
+
+type KilledTaskResponse struct {
+	OK         bool       `json:"ok"`
+	Err        string     `json:"err,omitempty"`
+	WorkerInfo WorkerInfo `json:"worker_info"`
 }
 
 // UpdateRoutingRequest pushes a new routing table to a worker.

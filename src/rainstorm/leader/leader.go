@@ -49,10 +49,10 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 	}
 
 	l.Handlers = server.Handlers{
-		OnTaskFailed:     l.HandleTaskFailed,
-		OnStartRainstorm: l.StartJob,
-		OnKillTask:       l.KillTask,
-		OnGetTaskMap:     l.GetTaskMap,
+		OnTaskFailed:       l.HandleTaskFailed,
+		OnStartRainstorm:   l.StartJob,
+		OnKillTaskFromUser: l.KillTaskRequestFromUser,
+		OnGetTaskMap:       l.GetTaskMap,
 		// OnStart/OnStop can be nil on leader
 	}
 
@@ -684,18 +684,47 @@ func (l *Leader) InitTasksWithoutLock() {
 
 // ---------------------- User helpers ----------------------
 
-func (l *Leader) KillTask(t core.TaskID) error {
+func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.KilledTaskResponse, error) {
 	log.Printf("[leader] received kill task request for task %+v\n", t)
 
-	updates := []core.TaskUpdate{
-		{
-			TaskID: t,
-			Status: core.TaskStatusFailed,
-		},
+	// VMAddr is a DNS name, so we need to resolve the nodeIDs in the taskMap to DNS and compare the two
+	var taskIDToKill core.TaskID
+	var workerID core.WorkerInfo
+	for stage := range l.taskMap {
+		for idx := range l.taskMap[stage] {
+			workerInfo := l.taskMap[stage][idx]
+			resolvedDNS := generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString())
+			if resolvedDNS == t.VMAddr {
+				taskIDToKill = core.TaskID{Stage: stage, Index: idx}
+				workerID = workerInfo
+				break
+			}
+		}
+		if taskIDToKill != (core.TaskID{}) {
+			log.Printf("[leader] found task %+v to kill on VM %s\n", taskIDToKill, t.VMAddr)
+			break
+		}
 	}
 
-	l.ApplyUpdates(updates)
-	return nil
+	// Flow of control is:
+	// Leader receives kill request from user -> Leader sends kill request to worker -> Worker kills task and returns response
+	// -> Leader receives response and logs it.
+
+	// Concurrently, worker notifies leader of task killed via OnTaskFailed handler,
+	// and leader updates task map accordingly and also restarts the task on another worker.
+	killedTaskResponse, err := l.httpClient.KillTaskOnWorker(workerID, taskIDToKill)
+	if err != nil {
+		log.Printf("[leader] error killing task %+v on VM %s: %v\n", taskIDToKill, t.VMAddr, err)
+		return core.KilledTaskResponse{}, fmt.Errorf("error killing task %+v on VM %s: %v", taskIDToKill, t.VMAddr, err)
+	}
+
+	log.Printf("[leader] successfully killed task %+v on VM %s: response: %+v\n", taskIDToKill, t.VMAddr, killedTaskResponse)
+
+	// We don't need to update the task map here,
+	// because when the task will be killed on the worker,
+	// the worker will notify the leader, and the leader will update the task map accordingly.
+
+	return killedTaskResponse, nil
 }
 
 func (l *Leader) GetTaskMap() (core.TaskMapPayload, error) {

@@ -210,11 +210,45 @@ func (tr *TaskRuntime) Stop() error {
 			log.Printf("[task-runtime] task %+v already finished before Kill()\n", tr.req.TaskID)
 		}
 	}
+	<-tr.closed
 
-	// if err := cmd.Process.Kill(); err != nil {
-	// 	log.Printf(generic_utils.Red+"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset, tr.req.TaskID, err)
-	// 	return fmt.Errorf("failed to kill task process: %w", err)
-	// }
+	tr.mu.Lock()
+	tr.cmd = nil
+	tr.mu.Unlock()
+	return nil
+}
+
+func (tr *TaskRuntime) Kill() error {
+	tr.mu.Lock()
+	if tr.cmd == nil {
+		tr.mu.Unlock()
+		return nil
+	}
+	tr.stopping = false // marks stopping as false to show ungraceful exit
+	cmd := tr.cmd
+	stdin := tr.stdinPipe
+	input := tr.input
+	tr.mu.Unlock()
+
+	// Stop feeding the process
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if input != nil {
+		close(input) // stdinWriterLoop will end
+	}
+	// Try to kill; ignore "already finished
+	if err := cmd.Process.Kill(); err != nil {
+		if !isProcessFinishedError(err) {
+			log.Printf(generic_utils.Red+
+				"[task-runtime] failed to kill task %+v: %v\n"+generic_utils.Reset,
+				tr.req.TaskID, err)
+			return fmt.Errorf("failed to kill task process: %w", err)
+		} else {
+			// benign race: process exited before Kill()
+			log.Printf("[task-runtime] task %+v already finished before Kill()\n", tr.req.TaskID)
+		}
+	}
 
 	<-tr.closed
 

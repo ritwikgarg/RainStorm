@@ -213,6 +213,7 @@ func parseRainstormArgs(args []string) (*core.RainstormConfig, error) {
 
 // ---------- Rainstorm commands ----------
 
+// start_rainstorm <Nstages> <Ntasks_per_stage> -stage-config-map '<...>' <src_dir> <dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
 func (c *client) cmdStartRainstorm(config *core.RainstormConfig) error {
 	// Implement the command to start the Rainstorm job using the provided config.
 	base := ensureHTTPBase(c.cfg.RainstormHTTP)
@@ -253,6 +254,7 @@ func (c *client) cmdStartRainstorm(config *core.RainstormConfig) error {
 	return nil
 }
 
+// GET /user/task_map
 func (c *client) cmdListTasks() error {
 
 	base := ensureHTTPBase(c.cfg.RainstormHTTP)
@@ -282,6 +284,51 @@ func (c *client) cmdListTasks() error {
 			fmt.Printf("    Task %d: | VM : %s | PID : %d | Operator: %s | Argument: %s | Local Log File: %s\n",
 				taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), workerInfo.ProcessID, taskMap.Stages[stage].Operator, taskMap.Stages[stage].Args, workerInfo.LocalLogFileName)
 		}
+	}
+
+	return nil
+}
+
+func (c *client) cmdKillTask(vmAddr, pid string) error {
+	// Implement the command to kill a task on a specific VM.
+	base := ensureHTTPBase(c.cfg.RainstormHTTP)
+	// Send vmAddr and pid as Request Body
+	var req core.KillTaskRequestFromUser
+	req.VMAddr = vmAddr
+	req.PID = pid
+
+	u := fmt.Sprintf("%s/user/kill_task", base)
+
+	// Send request body as JSON
+	data, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to encode kill_task request: %w", err)
+	}
+
+	// Send HTTP POST
+	resp, err := c.http.Post(u, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to send kill_task request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("RainStorm: kill_task failed: %s", strings.TrimSpace(string(b)))
+	}
+
+	// Print response
+	var killedTask core.KilledTaskResponse
+	if err := json.NewDecoder(resp.Body).Decode(&killedTask); err != nil {
+		return fmt.Errorf("RainStorm: failed to decode kill_task response: %w", err)
+	}
+	fmt.Printf("RainStorm: killed task: \n")
+
+	// Pretty-print the response
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(killedTask); err != nil {
+		return fmt.Errorf("RainStorm: failed to encode kill_task response: %w", err)
 	}
 
 	return nil
@@ -1016,16 +1063,25 @@ Commands:
 				continue
 			}
 
-		// case "kill_task":
-		// // kill_task <task_id>
-		// if len(args) != 2 {
-		// 	fmt.Println("usage: kill_task <task_id>")
-		// 	continue
-		// }
-		// if err := cli.cmdKillTask(args[1]); err != nil {
-		// 	fmt.Fprintln(os.Stderr, "error killing task:", err)
-		// 	continue
-		// }
+		case "kill_task":
+			// kill_task <VMAddress> <PID>
+			if len(args) != 3 {
+				fmt.Println("usage: kill_task <VMAddress> <PID>")
+				continue
+			}
+			vmAddr := vmAddressMap[args[1]]
+			if vmAddr == "" {
+				fmt.Println("unknown VM address alias. valid aliases are:")
+				for alias := range vmAddressMap {
+					fmt.Println(" ", alias)
+				}
+				continue
+			}
+
+			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
+			if err := cli.cmdKillTask(vmAddr, args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
 
 		// ----------------------- HyDFS commands -----------------------
 
@@ -1128,7 +1184,6 @@ Commands:
 				continue
 			}
 
-			//vmAddr = vmAddr + cli.cfg.HydfsHTTP
 			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
 			if err := cli.cmdGetFromReplica(vmAddr, args[2], args[3]); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)

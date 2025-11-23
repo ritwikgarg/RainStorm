@@ -16,16 +16,16 @@ type Handlers struct {
 	// For workers: implement OnStart, OnStop.
 	OnStart         func(core.StartTaskRequest) (core.WorkerInfo, error)
 	OnStop          func(core.StopTaskRequest) (core.WorkerInfo, error) // graceful exit
-	OnFail          func(core.FailTaskRequest) error                    // forceful exit
+	OnKill          func(core.KillTaskRequest) (core.WorkerInfo, error) // forceful exit
 	OnTaskMapUpdate func(core.TaskMapPayload) error
 
 	// For leader: implement OnTaskFailed.
 	OnTaskFailed func(core.TaskFailedRequest) error
 
 	// For user -> leader: implement StartRainstorm, KillTask, GetTaskMap.
-	OnStartRainstorm func(core.RainstormConfig) (core.RainstormConfig, error)
-	OnKillTask       func(core.TaskID) error
-	OnGetTaskMap     func() (core.TaskMapPayload, error)
+	OnStartRainstorm   func(core.RainstormConfig) (core.RainstormConfig, error)
+	OnKillTaskFromUser func(core.KillTaskRequestFromUser) (core.KilledTaskResponse, error)
+	OnGetTaskMap       func() (core.TaskMapPayload, error)
 }
 
 // Server wraps an http.Server and exposes /start_task, /stop_task, /task_failed.
@@ -57,7 +57,7 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 
 	// ---- User -> Leader endpoints ----
 	mux.HandleFunc("POST /user/start_rainstorm", s.handleStartRainstorm)
-	mux.HandleFunc("POST /user/kill_task", s.handleKillTask)
+	mux.HandleFunc("POST /user/kill_task", s.handleKillTaskFromUser)
 	mux.HandleFunc("GET /user/task_map", s.handleGetTaskMap)
 
 	return s
@@ -267,8 +267,87 @@ func (s *HTTPServer) handleStartRainstorm(w http.ResponseWriter, r *http.Request
 	log.Printf(generic_utils.Cyan + "[http_server] handled start_rainstorm request\n\n" + generic_utils.Reset)
 }
 
+func (s *HTTPServer) handleKillTaskFromUser(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.KillTaskRequestFromUser
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Log request
+	log.Printf(generic_utils.Cyan+"[http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
+
+	if s.handlers.OnKillTaskFromUser == nil {
+		http.Error(w, "no kill_task handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	var resp core.KilledTaskResponse
+	if response, err := s.handlers.OnKillTaskFromUser(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to kill task: %v", err), http.StatusInternalServerError)
+		resp = core.KilledTaskResponse{
+			OK:  false,
+			Err: err.Error(),
+		}
+	} else {
+		resp = response
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf(generic_utils.Cyan+"[http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req)
+}
+
 func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
-	// Implementation for handling kill_task requests goes here.
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.KillTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Log request
+	log.Printf(generic_utils.Cyan+"[http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
+	if s.handlers.OnKill == nil {
+		http.Error(w, "no kill handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	var resp core.KilledTaskResponse
+
+	if workerInfo, err := s.handlers.OnKill(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to kill task: %v", err), http.StatusInternalServerError)
+		resp = core.KilledTaskResponse{
+			OK:  false,
+			Err: err.Error(),
+		}
+	} else {
+		resp = core.KilledTaskResponse{
+			OK:         true,
+			WorkerInfo: workerInfo,
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
+		return
+	}
+	log.Printf(generic_utils.Cyan+"[http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 }
 
 func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {

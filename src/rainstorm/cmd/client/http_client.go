@@ -203,6 +203,48 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) (core.WorkerInfo, error) {
 	return respBody.WorkerInfo, nil
 }
 
+func (c *HTTPClient) KillTaskOnWorker(worker core.WorkerInfo, taskID core.TaskID) (core.KilledTaskResponse, error) {
+	req := core.KillTaskRequest{
+		TaskID: taskID,
+	}
+	body, err := json.Marshal(&req)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[leader-client] failed to marshal KillTaskRequest for %+v: %v\n"+generic_utils.Reset, taskID, err)
+		return core.KilledTaskResponse{}, err
+	}
+
+	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(worker.NodeID, c.Config)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, worker.NodeID, err)
+		return core.KilledTaskResponse{}, err
+	}
+	url := fmt.Sprintf("%s/worker/kill_task", workerEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	log.Printf(generic_utils.Pink+"[leader-client] sending kill_task to %s for task %+v\n"+generic_utils.Reset, url, taskID)
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for kill task %+v: %v\n"+generic_utils.Reset, url, taskID, err)
+		return core.KilledTaskResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	var respBody core.KilledTaskResponse
+	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
+		log.Printf(generic_utils.Red+"[leader-client] failed to decode KilledTaskResponse for %+v: %v\n"+generic_utils.Reset, taskID, err)
+		return core.KilledTaskResponse{}, err
+	}
+
+	if resp.StatusCode != http.StatusOK || !respBody.OK {
+		err := fmt.Errorf("kill_task on %s returned %s for task %+v: %s",
+			worker.NodeID.NodeIDToString(), resp.Status, taskID, respBody.Err)
+		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		return core.KilledTaskResponse{}, err
+	}
+
+	log.Printf(generic_utils.Pink+"[leader-client] successfully killed task %+v on worker %v\n"+generic_utils.Reset, taskID, worker.NodeID)
+	return respBody, nil
+}
+
 func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
 	log.Printf(generic_utils.Yellow + "[leader-client] broadcasting updated task map to all workers\n" + generic_utils.Reset)
 	for _, worker := range workers {
