@@ -203,7 +203,7 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) (core.WorkerInfo, error) {
 	return respBody.WorkerInfo, nil
 }
 
-func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int) {
+func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
 	log.Printf(generic_utils.Yellow + "[leader-client] broadcasting updated task map to all workers\n" + generic_utils.Reset)
 	for _, worker := range workers {
 		// Send to each worker in separate goroutine

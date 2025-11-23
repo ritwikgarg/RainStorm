@@ -253,6 +253,39 @@ func (c *client) cmdStartRainstorm(config *core.RainstormConfig) error {
 	return nil
 }
 
+func (c *client) cmdListTasks() error {
+
+	base := ensureHTTPBase(c.cfg.RainstormHTTP)
+	u := fmt.Sprintf("%s/user/task_map", base)
+
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return fmt.Errorf("failed to get task map: %w", err)
+	}
+
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("failed to get task map: %s", strings.TrimSpace(string(b)))
+	}
+	// Decode JSON response
+	var taskMap core.TaskMapPayload
+	if err := json.NewDecoder(resp.Body).Decode(&taskMap); err != nil {
+		return fmt.Errorf("failed to decode task map response: %w", err)
+	}
+
+	// Print task map
+	fmt.Println("Task Map: Version ", taskMap.TaskMapVersion)
+	for stage, tasks := range taskMap.TaskMap {
+		fmt.Printf("  Stage %d:\n", stage)
+		for taskID, workerInfo := range tasks {
+			fmt.Printf("    Task %d: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
+		}
+	}
+
+	return nil
+}
+
 // ---------- HyDFS commands ----------
 
 // create <localfilename> <HyDFSfilename> <consistencyLevel(one|quorum|all)>
@@ -975,6 +1008,23 @@ Commands:
 				fmt.Fprintln(os.Stderr, "error starting rainstorm job:", err)
 				continue
 			}
+
+		case "list_tasks":
+			if err := cli.cmdListTasks(); err != nil {
+				fmt.Fprintln(os.Stderr, "error listing tasks:", err)
+				continue
+			}
+
+		// case "kill_task":
+		// // kill_task <task_id>
+		// if len(args) != 2 {
+		// 	fmt.Println("usage: kill_task <task_id>")
+		// 	continue
+		// }
+		// if err := cli.cmdKillTask(args[1]); err != nil {
+		// 	fmt.Fprintln(os.Stderr, "error killing task:", err)
+		// 	continue
+		// }
 
 		// ----------------------- HyDFS commands -----------------------
 

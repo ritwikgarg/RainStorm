@@ -46,5 +46,5 @@ type TaskFailedRequest struct {
 
 type TaskMapPayload struct {
 	TaskMap        map[int]map[int]WorkerInfo `json:"task_map"`
-	TaskMapVersion int                        `json:"task_map_version"`
+	TaskMapVersion int64                        `json:"task_map_version"`
 }

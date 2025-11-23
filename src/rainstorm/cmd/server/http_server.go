@@ -272,5 +272,32 @@ func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
-	// Implementation for handling get_task_map requests goes here.
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	if s.handlers.OnGetTaskMap == nil {
+		http.Error(w, "no get_task_map handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	taskMapPayload, version, err := s.handlers.OnGetTaskMap()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to get task map: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	// Include the version in the payload
+	taskMapPayload.TaskMapVersion = version
+
+	// Send the response to the requester
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(taskMapPayload); err != nil {
+		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf(generic_utils.Cyan+"[http_server] handled get_task_map request (version %d)\n\n"+generic_utils.Reset, version)
 }

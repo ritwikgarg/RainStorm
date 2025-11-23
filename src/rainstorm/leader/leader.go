@@ -122,7 +122,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 
 	workers := l.cloneWorkersWithoutLock()
 	newTaskMap := l.cloneTaskMapWithoutLock()
-	version := int(l.taskMapVersion.Load())
+	version := l.taskMapVersion.Load()
 	l.mu.Unlock()
 
 	// First send the routing table/task map to all workers
@@ -268,7 +268,7 @@ func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	updatedTaskMap := l.cloneTaskMapWithoutLock()
 	l.mu.Unlock()
 
-	l.httpClient.BroadcastTaskMap(workers, updatedTaskMap, int(l.taskMapVersion.Load()))
+	l.httpClient.BroadcastTaskMap(workers, updatedTaskMap, l.taskMapVersion.Load())
 }
 
 // ---------------------- Worker join / leave ----------------------
@@ -321,7 +321,7 @@ func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
 			generic_utils.ResolveDNSFromIP(newWorker.NodeID.NodeIDToString()))
 
 		l.taskMapVersion.Add(1) // increment version for bootstrap assignment
-		l.httpClient.BroadcastTaskMap(l.cloneWorkersWithoutLock(), l.cloneTaskMapWithoutLock(), int(l.taskMapVersion.Load()))
+		l.httpClient.BroadcastTaskMap(l.cloneWorkersWithoutLock(), l.cloneTaskMapWithoutLock(), l.taskMapVersion.Load())
 		return
 	}
 
@@ -702,7 +702,11 @@ func (l *Leader) GetTaskMap() (core.TaskMapPayload, int64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return core.TaskMapPayload{}, l.taskMapVersion.Load(), nil
+	currentTaskMap := l.cloneTaskMapWithoutLock()
+
+	return core.TaskMapPayload{
+		TaskMap: currentTaskMap,
+	}, l.taskMapVersion.Load(), nil
 }
 
 // ---------------------- Diff + planning ----------------------
