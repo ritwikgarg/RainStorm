@@ -236,6 +236,16 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 // and emits a downstream tuple.
 func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *os.File, taskRuntimeStage int, taskRuntimeIndex int, sequenceNumber int64) {
 	nextStage := from.Stage + 1
+	var lastStage bool
+
+	if nextStage == len(a.taskMap) {
+		log.Printf("[agent] task: %+v emitted tuple %+v but this is the last stage %d\n", from, t.ID, from.Stage)
+		lastStage = true
+	} else if nextStage > len(a.taskMap) {
+		log.Printf("[agent] task: %+v emitted tuple %+v but next stage %d exceeds total stages %d\n", from, t.ID, nextStage, len(a.taskMap))
+		return
+	}
+
 	log.Printf("[agent] task: %+v emitted tuple %+v to next stage %d\n", from, t.ID, nextStage)
 
 	a.mu.Lock()
@@ -244,15 +254,20 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	self := a.self
 	a.mu.Unlock()
 
-	// Pick destination for the output tuple
-	taskID, destWorker, ok := routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
-	if !ok {
-		log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
-		return
-	}
-
 	// Log the output tuple to local log
 	_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v to stage: %d, task: %d at: %d\n", from, t, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
+
+	// Pick destination for the output tuple
+	taskID := core.TaskID{}
+	var destWorker core.WorkerInfo
+	var ok bool
+	if !lastStage {
+		taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
+		if !ok {
+			log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
+			return
+		}
+	}
 
 	// Update the tuple's ID to mark current stage and task as the producer
 	updatedProducerInTupleID := core.TupleID{ // (self)
@@ -269,24 +284,25 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 
 	// TODO: 1) Add updated output tuple on HyDFS (IN/OUT logs for exactly-once)
 
-	// 2) Send tuple to next stage
-
-	if destWorker.NodeID == self.NodeID {
-		log.Printf("[agent] task: %+v is delivering tuple %+v locally to %v\n", from, t.ID, taskID)
-		// local delivery
-		req := core.DeliverTupleRequest{
-			TaskID:         taskID,
-			Tuple:          newTuple,
-			TaskMapVersion: version,
-		}
-		if err := a.ProcessIncomingTuple(req); err != nil {
-			log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
-		}
-	} else {
-		log.Printf("[agent] task: %+v is delivering tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
-		// remote delivery via HTTP
-		if err := a.httpClient.SendTuple(destWorker, taskID, t, version); err != nil {
-			log.Printf("[agent] failed to send tuple %+v → %v: %v", t.ID, taskID, err)
+	// 2) Send tuple to next stage (if not last stage)
+	if !lastStage {
+		if destWorker.NodeID == self.NodeID {
+			log.Printf("[agent] task: %+v is delivering tuple %+v locally to %v\n", from, t.ID, taskID)
+			// local delivery
+			req := core.DeliverTupleRequest{
+				TaskID:         taskID,
+				Tuple:          newTuple,
+				TaskMapVersion: version,
+			}
+			if err := a.ProcessIncomingTuple(req); err != nil {
+				log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
+			}
+		} else {
+			log.Printf("[agent] task: %+v is delivering tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
+			// remote delivery via HTTP
+			if err := a.httpClient.SendTuple(destWorker, taskID, t, version); err != nil {
+				log.Printf("[agent] failed to send tuple %+v → %v: %v", t.ID, taskID, err)
+			}
 		}
 	}
 
