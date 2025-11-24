@@ -235,7 +235,13 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 // handleTaskOutput is invoked when a local task finishes processing a tuple
 // and emits a downstream tuple.
 func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *os.File, taskRuntimeStage int, taskRuntimeIndex int, sequenceNumber int64) {
-	nextStage := from.Stage + 1
+	var nextStage int
+	if from.Stage == -1 {
+		// Source task special case
+		nextStage = 1
+	} else {
+		nextStage = from.Stage + 1
+	}
 
 	a.mu.Lock()
 	taskMapCopy := a.taskMap // stage -> (taskIdx -> WorkerInfo)
