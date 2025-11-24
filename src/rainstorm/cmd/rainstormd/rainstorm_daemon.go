@@ -129,7 +129,7 @@ func copyCSVFiles(srcDir, dstDir string) error {
 			continue
 		}
 		name := e.Name()
-		if filepath.Ext(name) != ".txt" {
+		if filepath.Ext(name) != ".csv" {
 			continue
 		}
 		src := filepath.Join(srcDir, name)
