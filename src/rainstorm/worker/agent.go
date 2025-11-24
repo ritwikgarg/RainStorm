@@ -68,6 +68,11 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	// Pass a callback so TaskRuntime can notify us on exit and taskOutput
 	tr := NewTaskRuntime(req, a.handleTaskExit, a.handleTaskOutput, a.Config.RainstormBinaryDir, a.Config.RainstormLocalLogDir)
 
+	if err := tr.Start(); err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent] failed to start task runtime: %v\n"+generic_utils.Reset, err)
+		return core.WorkerInfo{}, fmt.Errorf("failed to start task runtime: %w", err)
+	}
+
 	// Create a log file for this task's logs with timestamp
 	logFilePath := fmt.Sprintf("%s/task_%d_%d_%s.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.TaskIndex, time.Now().Format(time.RFC3339Nano))
 	logFile, err := os.Create(logFilePath)
@@ -76,14 +81,9 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	}
 	tr.LocalLogFile = logFile
 	log.Printf("[task-runtime] created local log file: %s\n", tr.LocalLogFile.Name())
+
 	// Write header to log file
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "Log file created for task: %+v running on PID: %d at: %s\n\n", tr.req.TaskID, tr.ProcessId, time.Now().Format(time.RFC3339))
-
-	if err := tr.Start(); err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent] failed to start task runtime: %v\n"+generic_utils.Reset, err)
-		return core.WorkerInfo{}, fmt.Errorf("failed to start task runtime: %w", err)
-	}
-
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] started task: %+v with operator=%s running on PID: %d at: %s\n\n", tr.req.TaskID, tr.req.Operator, tr.ProcessId, time.Now().Format(time.RFC3339))
 	a.tasks[req.TaskID] = tr
 
@@ -227,21 +227,16 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 	}
 
 	log.Printf(generic_utils.Cyan+
-		"[worker-agent] enqueued tuple %+v for task %+v\n"+
-		generic_utils.Reset, req.Tuple.ID, req.TaskID)
+		"[worker-agent] enqueued tuple: %+v received from :%+v sent for task: %+v\n"+
+		generic_utils.Reset, req.Tuple, req.Tuple.ID, req.TaskID)
 	return nil
 }
 
 // handleTaskOutput is invoked when a local task finishes processing a tuple
 // and emits a downstream tuple.
 func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *os.File, taskRuntimeStage int, taskRuntimeIndex int, sequenceNumber int64) {
-	var nextStage int
-	if from.Stage == -1 {
-		// Source task special case
-		nextStage = 1
-	} else {
-		nextStage = from.Stage + 1
-	}
+	nextStage := from.Stage + 1
+	log.Printf("[agent] task: %+v emitted tuple %+v to next stage %d\n", from, t.ID, nextStage)
 
 	a.mu.Lock()
 	taskMapCopy := a.taskMap // stage -> (taskIdx -> WorkerInfo)
@@ -277,6 +272,7 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	// 2) Send tuple to next stage
 
 	if destWorker.NodeID == self.NodeID {
+		log.Printf("[agent] task: %+v is delivering tuple %+v locally to %v\n", from, t.ID, taskID)
 		// local delivery
 		req := core.DeliverTupleRequest{
 			TaskID:         taskID,
@@ -287,6 +283,7 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 			log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
 		}
 	} else {
+		log.Printf("[agent] task: %+v is delivering tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
 		// remote delivery via HTTP
 		if err := a.httpClient.SendTuple(destWorker, taskID, t, version); err != nil {
 			log.Printf("[agent] failed to send tuple %+v → %v: %v", t.ID, taskID, err)
@@ -300,7 +297,7 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		return
 	}
 
-	// Send async ACK (doesn't block routing)
+	// Send async ACK
 	go func() {
 		var upstreamWorker core.WorkerInfo
 		var ackForSource bool
