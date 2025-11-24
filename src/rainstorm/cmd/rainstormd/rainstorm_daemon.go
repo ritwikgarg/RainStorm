@@ -35,9 +35,17 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 	var newWorkerAgent *agent.Agent
 	var handlers server.Handlers
 
-	err := cleanupAndEnsureLogDirExists(cfg)
-	if err != nil {
+	if err := cleanupAndEnsureLogDirExists(cfg); err != nil {
 		log.Printf("error cleaning up log dir: %v\n", err)
+		return nil, err
+	}
+
+	if err := cleanupAndEnsureSrcDirExists(cfg); err != nil {
+		log.Printf("error cleaning up source dir: %v\n", err)
+		return nil, err
+	}
+	if err := cleanupAndEnsureSrcDirExists(cfg); err != nil {
+		log.Printf("error cleaning up source dir: %v\n", err)
 		return nil, err
 	}
 
@@ -161,6 +169,22 @@ func cleanupAndEnsureLogDirExists(config config.Config) error {
 	err := os.MkdirAll(config.RainstormLocalLogDir, os.ModePerm)
 	if err != nil {
 		log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormLocalLogDir %s: %v\n"+generic_utils.Reset, config.RainstormLocalLogDir, err)
+		return err
+	}
+	// }
+	return nil
+}
+
+func cleanupAndEnsureSrcDirExists(config config.Config) error {
+	// Check if RainstormLocalLogDir exists, create if not
+	// if _, err := os.Stat(config.RainstormLocalLogDir); os.IsNotExist(err) {
+	// 	if err := os.RemoveAll(config.RainstormLocalLogDir); err != nil {
+	// 		log.Printf("error in remove dir %s: %v", config.RainstormLocalLogDir, err)
+	// 		return err
+	// 	}
+	err := os.MkdirAll(config.RainstormConfig.RainstormSourceDir, os.ModePerm)
+	if err != nil {
+		log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormSourceDir %s: %v\n"+generic_utils.Reset, config.RainstormConfig.RainstormSourceDir, err)
 		return err
 	}
 	// }

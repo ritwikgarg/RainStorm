@@ -1038,6 +1038,8 @@ Commands:
 				fmt.Fprintln(os.Stderr, "error:", err)
 				continue
 			}
+
+			config.RainstormSourceDir = cfg.RainstormConfig.RainstormSourceDir
 			// At this point spec is validated.
 			// You can print it or send it as a JobConfig to the leader.
 			fmt.Printf("Starting RainStorm job:\n")
