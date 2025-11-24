@@ -246,7 +246,9 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		return
 	}
 
-	log.Printf("[agent] task: %+v emitted tuple %+v to next stage %d\n", from, t.ID, nextStage)
+	if !lastStage {
+		log.Printf("[agent] task: %+v emitted tuple %+v to next stage %d\n", from, t.ID, nextStage)
+	}
 
 	a.mu.Lock()
 	taskMapCopy := a.taskMap // stage -> (taskIdx -> WorkerInfo)
