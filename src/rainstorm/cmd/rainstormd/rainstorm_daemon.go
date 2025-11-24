@@ -160,33 +160,48 @@ func copyFile(src, dst string) error {
 }
 
 func cleanupAndEnsureLogDirExists(config config.Config) error {
-	// Check if RainstormLocalLogDir exists, create if not
-	// if _, err := os.Stat(config.RainstormLocalLogDir); os.IsNotExist(err) {
-	// 	if err := os.RemoveAll(config.RainstormLocalLogDir); err != nil {
-	// 		log.Printf("error in remove dir %s: %v", config.RainstormLocalLogDir, err)
-	// 		return err
-	// 	}
-	err := os.MkdirAll(config.RainstormLocalLogDir, os.ModePerm)
-	if err != nil {
-		log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormLocalLogDir %s: %v\n"+generic_utils.Reset, config.RainstormLocalLogDir, err)
-		return err
+
+	// If Dir exists, remove all contents, else create it
+	if _, err := os.Stat(config.RainstormLocalLogDir); os.IsNotExist(err) {
+		err := os.MkdirAll(config.RainstormLocalLogDir, os.ModePerm)
+		if err != nil {
+			log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormLocalLogDir %s: %v\n"+generic_utils.Reset, config.RainstormLocalLogDir, err)
+			return err
+		}
+	} else {
+		err := os.RemoveAll(config.RainstormLocalLogDir)
+		if err != nil {
+			log.Printf("error in remove dir %s: %v", config.RainstormLocalLogDir, err)
+			return err
+		}
+		err = os.MkdirAll(config.RainstormLocalLogDir, os.ModePerm)
+		if err != nil {
+			log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormLocalLogDir %s: %v\n"+generic_utils.Reset, config.RainstormLocalLogDir, err)
+			return err
+		}
 	}
-	// }
 	return nil
 }
 
 func cleanupAndEnsureSrcDirExists(config config.Config) error {
-	// Check if RainstormLocalLogDir exists, create if not
-	// if _, err := os.Stat(config.RainstormLocalLogDir); os.IsNotExist(err) {
-	// 	if err := os.RemoveAll(config.RainstormLocalLogDir); err != nil {
-	// 		log.Printf("error in remove dir %s: %v", config.RainstormLocalLogDir, err)
-	// 		return err
-	// 	}
-	err := os.MkdirAll(config.RainstormConfig.RainstormSourceDir, os.ModePerm)
-	if err != nil {
-		log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormSourceDir %s: %v\n"+generic_utils.Reset, config.RainstormConfig.RainstormSourceDir, err)
-		return err
+	// If Dir exists, remove all contents, else create it
+	if _, err := os.Stat(config.RainstormConfig.RainstormSourceDir); os.IsNotExist(err) {
+		err := os.MkdirAll(config.RainstormConfig.RainstormSourceDir, os.ModePerm)
+		if err != nil {
+			log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormSourceDir %s: %v\n"+generic_utils.Reset, config.RainstormConfig.RainstormSourceDir, err)
+			return err
+		}
+	} else {
+		err := os.RemoveAll(config.RainstormConfig.RainstormSourceDir)
+		if err != nil {
+			log.Printf("error in remove dir %s: %v", config.RainstormConfig.RainstormSourceDir, err)
+			return err
+		}
+		err = os.MkdirAll(config.RainstormConfig.RainstormSourceDir, os.ModePerm)
+		if err != nil {
+			log.Fatalf(generic_utils.Red+"[daemon] failed to create RainstormSourceDir %s: %v\n"+generic_utils.Reset, config.RainstormConfig.RainstormSourceDir, err)
+			return err
+		}
 	}
-	// }
 	return nil
 }
