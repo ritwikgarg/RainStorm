@@ -311,10 +311,11 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	}
 
 	// 3) Deliver ACK back to upstream task/source (producer)
-
-	if !ok {
-		log.Printf("[agent] cannot find upstream worker for tupleID=%+v", t.ID)
-		return
+	if !lastStage {
+		if !ok {
+			log.Printf("[agent] cannot find upstream worker for tupleID=%+v", t.ID)
+			return
+		}
 	}
 
 	// Send async ACK
