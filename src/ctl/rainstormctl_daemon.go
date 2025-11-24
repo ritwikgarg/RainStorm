@@ -149,7 +149,7 @@ func parseRainstormArgs(args []string) (*core.RainstormConfig, error) {
 		return nil, fmt.Errorf("RainStorm: expected 7 trailing params after -stage-config-map, got %d", len(tail))
 	}
 
-	srcDir := tail[0]
+	srcFileName := tail[0]
 	destFile := tail[1]
 
 	exactlyOnce, err := strconv.ParseBool(tail[2])
@@ -196,10 +196,10 @@ func parseRainstormArgs(args []string) (*core.RainstormConfig, error) {
 	}
 
 	return &core.RainstormConfig{
-		NStages:            nStages,
-		NTasksPerStage:     nTasksPerStage,
-		RainstormSourceDir: srcDir,
-		HydfsDestFileName:  destFile,
+		NStages:                 nStages,
+		NTasksPerStage:          nTasksPerStage,
+		RainstormSourceFileName: srcFileName,
+		HydfsDestFileName:       destFile,
 		JobConfig: core.JobConfig{
 			Stages:        m,
 			ExactlyOnce:   exactlyOnce,
@@ -1014,7 +1014,7 @@ func main() {
 			fmt.Println(`
 Commands:
   ------------------------- RainStorm Commands -------------------------
-  RainStorm <Nstages> <Ntasks_per_stage> -stage-config-map '<op1_exe> <op1_args> … <opNstages_exe> <opNstages_args>' <hydfs_src_directory> <hydfs_dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
+  RainStorm <Nstages> <Ntasks_per_stage> -stage-config-map '<op1_exe> <op1_args> … <opNstages_exe> <opNstages_args>' <hydfs_src_filename> <hydfs_dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
   list_tasks                                            - list all tasks in the system
   kill_task                                         	- kill a specific task by its ID
 
@@ -1038,13 +1038,13 @@ Commands:
 				fmt.Fprintln(os.Stderr, "error:", err)
 				continue
 			}
-
 			// At this point spec is validated.
 			// You can print it or send it as a JobConfig to the leader.
 			fmt.Printf("Starting RainStorm job:\n")
 			fmt.Printf("  NStages        = %d\n", config.NStages)
 			fmt.Printf("  NTasksPerStage = %d\n", config.NTasksPerStage)
 			fmt.Printf("  SrcDir         = %s\n", config.RainstormSourceDir)
+			fmt.Printf("  SrcFile        = %s\n", config.RainstormSourceFileName)
 			fmt.Printf("  DestFile       = %s\n", config.HydfsDestFileName)
 			fmt.Printf("  ExactlyOnce    = %v\n", config.JobConfig.ExactlyOnce)
 			fmt.Printf("  Autoscale      = %v\n", config.JobConfig.Autoscale)

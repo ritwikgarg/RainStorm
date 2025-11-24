@@ -3,7 +3,6 @@ package worker
 import (
 	"fmt"
 	"log"
-	"os"
 	"rainstorm-g33/config"
 	"rainstorm-g33/rainstorm/cmd/client"
 	"rainstorm-g33/rainstorm/cmd/server"
@@ -45,8 +44,6 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 		OnKill:          a.KillTask,
 		OnTaskMapUpdate: a.HandleTaskMapUpdate,
 	}
-
-	
 
 	return a
 }

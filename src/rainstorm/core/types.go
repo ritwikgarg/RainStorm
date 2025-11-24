@@ -69,9 +69,10 @@ type JobConfig struct {
 }
 
 type RainstormConfig struct {
-	NStages            int       `json:"n_stages"`
-	NTasksPerStage     int       `json:"n_tasks_per_stage"`
-	RainstormSourceDir string    `json:"rainstorm_source_dir"`
-	HydfsDestFileName  string    `json:"hydfs_dest_file_name"`
-	JobConfig          JobConfig `json:"job_config"`
+	NStages                 int       `json:"n_stages"`
+	NTasksPerStage          int       `json:"n_tasks_per_stage"`
+	RainstormSourceDir      string    `json:"rainstorm_source_dir"`
+	RainstormSourceFileName string    `json:"rainstorm_source_file_name"`
+	HydfsDestFileName       string    `json:"hydfs_dest_file_name"`
+	JobConfig               JobConfig `json:"job_config"`
 }

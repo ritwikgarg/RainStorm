@@ -133,6 +133,10 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	// Then actually start/stop tasks based on the plan
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
+	source := NewSource(l.RainstormConfig.RainstormSourceDir, l.RainstormConfig.RainstormSourceFileName, l.RainstormConfig.JobConfig.InputRate)
+	// Log source creation
+	log.Printf("[leader] Source: created source with dir=%s file=%s inputRate=%d\n", source.SourceFileDir, source.SourceFileName, source.InputRate)
+
 	log.Println("[leader] StartJob: initial tasks started")
 	// Log the config used
 	log.Printf("[leader] StartJob: config used: %+v\n", l.RainstormConfig)
