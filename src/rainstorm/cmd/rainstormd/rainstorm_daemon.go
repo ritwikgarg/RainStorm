@@ -63,6 +63,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 			OnStartRainstorm:   newleader.StartJob,
 			OnKillTaskFromUser: newleader.KillTaskRequestFromUser,
 			OnGetTaskMap:       newleader.GetTaskMap,
+			OnTupleAck:         newleader.HandleTupleAck,
 		}
 
 	} else {
@@ -76,6 +77,8 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 			OnStop:          newWorkerAgent.StopTask,
 			OnKill:          newWorkerAgent.KillTask,
 			OnTaskMapUpdate: newWorkerAgent.HandleTaskMapUpdate,
+			OnReceiveTuple:  newWorkerAgent.ProcessIncomingTuple,
+			OnTupleAck:      newWorkerAgent.HandleTupleAck,
 		}
 	}
 

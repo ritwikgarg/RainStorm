@@ -5,45 +5,113 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"rainstorm-g33/rainstorm/core"
+	"sync/atomic"
+	"time"
 )
 
 type Source struct {
+	leader         *Leader // reference to leader for routing + logging
 	SourceFileDir  string
 	SourceFileName string
-	InputRate      int // in tuples per second
+	InputRate      int           // tuples per second
+	stopCh         chan struct{} // for controlled shutdown
 }
 
-func NewSource(sourceFileDir, sourceFileName string, inputRate int) *Source {
+func NewSource(l *Leader, dir, file string, rate int) *Source {
+	return &Source{
+		leader:         l,
+		SourceFileDir:  dir,
+		SourceFileName: file,
+		InputRate:      rate,
+		stopCh:         make(chan struct{}),
+	}
+}
 
-	// Construct source file path and read from it
-	sourceFilePath := filepath.Join(sourceFileDir, sourceFileName)
-	// Log file path constructed
-	log.Printf("Source file path: %s", sourceFilePath)
+func (s *Source) Start() {
+	go s.run()
+}
 
-	f, err := os.Open(sourceFilePath)
+// Optional: allow a clean stop later if you want
+func (s *Source) Stop() {
+	close(s.stopCh)
+}
+
+func (s *Source) run() {
+	filePath := filepath.Join(s.SourceFileDir, s.SourceFileName)
+
+	f, err := os.Open(filePath)
 	if err != nil {
-		log.Fatalf("failed to open source file %q: %v", sourceFilePath, err)
+		log.Printf("[source] failed to open %s: %v", filePath, err)
+		return
 	}
+	defer f.Close()
 
-	// Print len of file lines
 	scanner := bufio.NewScanner(f)
-	i := 0
-	for scanner.Scan() {
-		_ = scanner.Text()
-		// log.Printf("line %d: %q", i, line)
-		i++
+
+	if s.InputRate <= 0 {
+		s.InputRate = 1
 	}
-	log.Printf("Source file %q has %d lines", sourceFilePath, i)
+	delay := time.Second / time.Duration(s.InputRate)
+
+	var seq uint64
+
+	log.Printf("[source] starting stream from %s at %d tps\n", filePath, s.InputRate)
+
+	for scanner.Scan() {
+		select {
+		case <-s.stopCh:
+			log.Printf("[source] stopping")
+			return
+		default:
+		}
+
+		line := scanner.Text()
+
+		// Monotonic sequence for TupleID
+		curSeq := atomic.AddUint64(&seq, 1)
+
+		// Stage -1, Task 0: source is a special "logical" task on leader
+		tupleID := core.TupleID{
+			Stage:     -1,
+			TaskIndex: 0,
+			Seq:       curSeq,
+		}
+
+		// For our apps, source just needs a balanced key for Stage 1 (filter),
+		// which is stateless. We don't care about semantic grouping at source,
+		// only that load is spread reasonably. Using the entire line as key
+		// gives stable routing per distinct line.
+		key := extractKeyFromCSV(line)
+
+		tuple := core.Tuple{
+			ID:    tupleID,
+			Key:   key,
+			Value: []byte(line),
+		}
+
+		// Route using the leader (to Stage 0 operator tasks, i.e., first stage)
+		s.leader.RouteSourceTuple(tuple)
+
+		time.Sleep(delay)
+	}
 
 	if err := scanner.Err(); err != nil {
-		log.Fatalf("failed to read source file %q: %v", sourceFilePath, err)
+		log.Printf("[source] read error: %v", err)
 	}
+}
 
-	_ = f.Close()
-
-	return &Source{
-		SourceFileDir:  sourceFileDir,
-		SourceFileName: sourceFileName,
-		InputRate:      inputRate,
-	}
+// extractKeyFromCSV chooses a source-stage key for routing to Stage 1.
+//
+// For both Application 1 and 2, Stage 1 is stateless (Filter), and the
+// "real" grouping key (Nth column) is introduced later (before aggregation).
+// At the source, we just need a reasonably balanced and stable key.
+//
+// Here we simply use the entire line as the key. This means:
+//   - Equal lines always route to the same filter task.
+//   - Distinct lines are spread based on hash(line).
+//
+// This is good enough for load balancing and does not affect correctness.
+func extractKeyFromCSV(line string) string {
+	return line
 }

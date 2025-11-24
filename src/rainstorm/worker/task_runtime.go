@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	generic_utils "rainstorm-g33/utils"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +27,7 @@ type TaskRuntime struct {
 	closed               chan struct{}
 	stopping             bool
 	binaryDir            string
+	SequenceNumber       atomic.Int64
 	RainstormLocalLogDir string
 
 	//change
@@ -33,16 +36,18 @@ type TaskRuntime struct {
 
 	// onExit is called when the process exits:
 	// onExit(taskID, exitErr, wasStopping)
-	onExit func(core.TaskID, error, bool)
+	onExit        func(core.TaskID, error, bool)
+	onOutputTuple func(core.TaskID, core.Tuple, *os.File, int, int, int64)
 }
 
 // NewTaskRuntime constructs a TaskRuntime but does not start the process yet.
-func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), binaryDir string, localLogDir string) *TaskRuntime {
+func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), onOutputTuple func(core.TaskID, core.Tuple, *os.File, int, int, int64), binaryDir string, localLogDir string) *TaskRuntime {
 	return &TaskRuntime{
 		req:                  req,
 		input:                make(chan core.Tuple, 1024),
 		closed:               make(chan struct{}),
 		onExit:               onExit,
+		onOutputTuple:        onOutputTuple,
 		binaryDir:            binaryDir,
 		RainstormLocalLogDir: localLogDir,
 	}
@@ -69,35 +74,26 @@ func (tr *TaskRuntime) Start() error {
 	//tr.cmd = exec.Command("/home/echo-wrapper", tr.req.Args...)
 	tr.cmd = exec.Command(pathToBinary, tr.req.Args...)
 
-	// FIX #2 — Create pipes
-	stdin, err := tr.cmd.StdinPipe()
+	// Create pipes
+	stdin, err := tr.cmd.StdinPipe() // stdin is the writer to the process
 	if err != nil {
 		return fmt.Errorf("failed to open stdin pipe: %w", err)
 	}
-	stdout, err := tr.cmd.StdoutPipe()
+	stdout, err := tr.cmd.StdoutPipe() // stdout is the reader from the process
 	if err != nil {
 		return fmt.Errorf("failed to open stdout pipe: %w", err)
 	}
-	tr.stdinPipe = stdin
-	tr.stdoutPipe = stdout
+	tr.stdinPipe = stdin   // tr.stdinPipe is the writer to the taskRuntime
+	tr.stdoutPipe = stdout // tr.stdoutPipe is the reader from the taskRuntime
 
 	// Pass basic metadata via env vars
 	env := os.Environ()
 	env = append(env,
 		fmt.Sprintf("RAINSTORM_STAGE=%d", tr.req.TaskID.Stage),
-		fmt.Sprintf("RAINSTORM_TASK_INDEX=%d", tr.req.TaskID.Index),
+		fmt.Sprintf("RAINSTORM_TASK_INDEX=%d", tr.req.TaskID.TaskIndex),
 		fmt.Sprintf("RAINSTORM_LOG_PATH=%s", tr.req.LogPath),
 	)
 	tr.cmd.Env = env
-
-	// Create a log file for this task's logs with timestamp
-	logFilePath := fmt.Sprintf("%s/task_%d_%d_%s.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.Index, time.Now().Format(time.RFC3339Nano))
-	logFile, err := os.Create(logFilePath)
-	if err != nil {
-		return fmt.Errorf("failed to create log file %s: %w", logFilePath, err)
-	}
-	tr.LocalLogFile = logFile
-	log.Printf("[task-runtime] created local log file: %s\n", tr.LocalLogFile.Name())
 
 	if err := tr.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start operator %s: %w", tr.req.Operator, err)
@@ -105,9 +101,6 @@ func (tr *TaskRuntime) Start() error {
 
 	tr.ProcessId = tr.cmd.Process.Pid
 	log.Printf("[task-runtime] operator PID: %d\n", tr.ProcessId)
-
-	// Write header to log file
-	_, _ = fmt.Fprintf(tr.LocalLogFile, "Log file created for task: %+v running on PID: %d at: %s\n\n", tr.req.TaskID, tr.ProcessId, time.Now().Format(time.RFC3339))
 
 	// ---- READER GOROUTINE ----
 	go tr.stdoutReaderLoop()
@@ -125,10 +118,10 @@ func (tr *TaskRuntime) Start() error {
 
 		if err != nil {
 			if wasStopping {
-				_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited due to leader request at: %d\n", tr.req.TaskID, tr.ProcessId, time.Now().Unix())
+
 				log.Printf(generic_utils.Orange+"[task-runtime] task %+v running on PID:%d exited due to leader request at: %d\n"+generic_utils.Reset, tr.req.TaskID, tr.ProcessId, time.Now().Unix())
 			} else {
-				_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited with error: %v at: %d\n", tr.req.TaskID, tr.ProcessId, err, time.Now().Unix())
+
 				log.Printf(generic_utils.Red+"[task-runtime] task %+v running on PID:%d exited with error: %v at: %d\n"+generic_utils.Reset, tr.req.TaskID, tr.ProcessId, err, time.Now().Unix())
 			}
 		} else {
@@ -141,7 +134,6 @@ func (tr *TaskRuntime) Start() error {
 		close(tr.closed)
 	}()
 
-	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] started task: %+v with operator=%s running on PID: %d at: %s\n\n", tr.req.TaskID, tr.req.Operator, tr.ProcessId, time.Now().Format(time.RFC3339))
 	log.Printf(generic_utils.Green+"[task-runtime] started task %+v with operator=%s\n\n"+generic_utils.Reset, tr.req.TaskID, tr.req.Operator)
 	return nil
 }
@@ -150,16 +142,27 @@ func (tr *TaskRuntime) Start() error {
 // READ LOOP (operator stdout)
 // -------------------------
 func (tr *TaskRuntime) stdoutReaderLoop() {
-	reader := bufio.NewScanner(tr.stdoutPipe)
+	scanner := bufio.NewScanner(tr.stdoutPipe)
 
-	for reader.Scan() {
-		line := reader.Text()
-		fmt.Printf("[operator-output] %s\n", line)
-		// TODO: send the line to the next stage/operator
+	for scanner.Scan() {
+		line := scanner.Bytes() // raw JSON
+		var out core.Tuple
+		if err := json.Unmarshal(line, &out); err != nil {
+			log.Printf("[task-runtime] invalid JSON from operator %v: %v (line=%q)",
+				tr.req.TaskID, err, string(line))
+			continue
+		}
+
+		// Increment sequence number
+		seqNum := tr.SequenceNumber.Add(1)
+
+		if tr.onOutputTuple != nil {
+			tr.onOutputTuple(tr.req.TaskID, out, tr.LocalLogFile, tr.req.TaskID.Stage, tr.req.TaskID.TaskIndex, seqNum)
+		}
 	}
 
-	if err := reader.Err(); err != nil {
-		log.Printf("stdout read error: %v", err)
+	if err := scanner.Err(); err != nil {
+		log.Printf("[task-runtime] stdout read error for %v: %v", tr.req.TaskID, err)
 	}
 }
 
@@ -167,14 +170,19 @@ func (tr *TaskRuntime) stdoutReaderLoop() {
 // WRITE LOOP (send tuples to operator)
 // -------------------------
 func (tr *TaskRuntime) stdinWriterLoop() {
+
+	enc := json.NewEncoder(tr.stdinPipe)
+
 	for tuple := range tr.input {
-		s := tuple.String() + "\n"
-		_, err := tr.stdinPipe.Write([]byte(s))
-		if err != nil {
-			log.Printf("stdin write failed: %v", err)
+		// The operator will decide how to change Key/Value, but will keep Tuple ID.
+		if err := enc.Encode(&tuple); err != nil {
+			log.Printf("stdin JSON encode/write failed for task %+v: %v", tr.req.TaskID, err)
 			return
 		}
 	}
+
+	// channel closed => no more input
+	_ = tr.stdinPipe.Close()
 }
 
 // Stop requests the task to stop and waits for it.
@@ -264,7 +272,7 @@ func (tr *TaskRuntime) Deliver(t core.Tuple) error {
 	case tr.input <- t:
 		return nil
 	default:
-		// You may choose to block here for backpressure instead of dropping.
+		// maybe block here for backpressure instead of dropping.
 		return fmt.Errorf("input channel full for task %+v", tr.req.TaskID)
 	}
 }

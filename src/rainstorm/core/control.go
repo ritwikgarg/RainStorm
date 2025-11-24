@@ -24,6 +24,7 @@ type KillTaskRequestFromUser struct {
 	VMAddr string `json:"vm_addr"`
 	PID    string `json:"pid"`
 }
+
 // StopTaskResponse is the worker's reply.
 type StopTaskResponse struct {
 	OK         bool       `json:"ok"`
@@ -60,4 +61,20 @@ type TaskMapPayload struct {
 	TaskMap        map[int]map[int]WorkerInfo `json:"task_map"`
 	TaskMapVersion int64                      `json:"task_map_version"`
 	Stages         map[int]StageConfig        `json:"stages"`
+}
+
+// --------------- Tuple related types -----------------
+type DeliverTupleRequest struct {
+	TaskID         TaskID `json:"task_id"`
+	Tuple          Tuple  `json:"tuple"`
+	TaskMapVersion int64  `json:"task_map_version"`
+}
+
+type DeliverTupleResponse struct {
+	OK  bool   `json:"ok"`
+	Err string `json:"err,omitempty"`
+}
+
+type TupleAckRequest struct {
+	TupleID TupleID `json:"tuple_id"` // which tuple is done
 }

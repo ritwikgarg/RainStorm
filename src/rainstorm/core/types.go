@@ -7,8 +7,8 @@ import (
 
 // TaskID uniquely identifies a logical task in the RainStorm pipeline.
 type TaskID struct {
-	Stage int `json:"stage"`
-	Index int `json:"index"`
+	Stage     int `json:"stage"`
+	TaskIndex int `json:"task_index"`
 }
 
 // WorkerInfo describes a worker VM running the rainstorm daemon.
@@ -36,16 +36,24 @@ type TaskUpdate struct {
 
 // TupleID uniquely identifies a tuple instance produced by some task.
 type TupleID struct {
-	Stage int    `json:"stage"`
-	Task  int    `json:"task"`
-	Seq   uint64 `json:"seq"` // monotonically increasing sequence number
+	Stage     int    `json:"stage"`
+	TaskIndex int    `json:"task_index"`
+	Seq       uint64 `json:"seq"` // monotonically increasing sequence number
 }
 
 // Tuple is the unit of data passed between stages.
 type Tuple struct {
-	ID    TupleID `json:"id"`
+	ID    TupleID `json:"id"` // This ID indicates the origin of the tuple
 	Key   string  `json:"key"`
 	Value []byte  `json:"value"`
+}
+
+func (id TupleID) ToTaskID() TaskID {
+	taskID := TaskID{
+		Stage:     id.Stage,
+		TaskIndex: id.TaskIndex,
+	}
+	return taskID
 }
 
 func (t Tuple) String() string {

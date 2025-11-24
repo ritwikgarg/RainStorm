@@ -331,3 +331,99 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 			leaderEndpoint, resp.Status, taskID)
 	}
 }
+
+func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, t core.Tuple, taskMapVersion int64) error {
+	req := core.DeliverTupleRequest{
+		TaskID:         forTaskID, // Contains information about which task on the worker to deliver to
+		Tuple:          t,         // Contains information about who the source of the tuple was along with key and value
+		TaskMapVersion: taskMapVersion,
+	}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal DeliverTupleRequest for task %+v: %v\n"+generic_utils.Reset, forTaskID, err)
+		return err
+	}
+
+	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(toWorker.NodeID, c.Config)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
+		return err
+	}
+
+	url := fmt.Sprintf("%s/worker/deliver_tuple", workerEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	log.Printf(generic_utils.Pink+"[worker-agent-client] sending deliver_tuple to %s for task %+v\n"+generic_utils.Reset, url, forTaskID)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+
+	if err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for deliver_tuple %+v: %v\n"+generic_utils.Reset, url, forTaskID, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	// If we receive an error in the response, log it but don't cause any side effects.
+	var respBody core.DeliverTupleResponse
+	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to decode DeliverTupleResponse for %+v: %v\n"+generic_utils.Reset, forTaskID, err)
+		return err
+	}
+	if resp.StatusCode != http.StatusOK || !respBody.OK {
+		err := fmt.Errorf("deliver_tuple on %s returned %s for task %+v: %s",
+			toWorker.NodeID.NodeIDToString(), resp.Status, forTaskID, respBody.Err)
+		log.Printf(generic_utils.Red+"[worker-agent-client] %v\n"+generic_utils.Reset, err)
+		return err
+	}
+	log.Printf(generic_utils.Pink+"[worker-agent-client] successfully delivered tuple for task %+v to worker %v\n"+generic_utils.Reset, forTaskID, toWorker.NodeID)
+	return nil
+}
+
+func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID, ackForSource bool) error {
+	req := core.TupleAckRequest{
+		TupleID: tupleID, // which tuple is done
+	}
+	body, err := json.Marshal(&req)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal TupleAckRequest for tupleID %+v: %v\n"+generic_utils.Reset, tupleID, err)
+		return err
+	}
+
+	destinationEndpoint := ""
+	if !ackForSource && toWorker.NodeID.NodeIDToString() != "" {
+		destinationEndpoint, err = http_utils.ResolveReplicaEndpoint(toWorker.NodeID, c.Config)
+		if err != nil {
+			log.Printf(generic_utils.Red+"[worker-agent-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
+			return err
+		}
+	} else {
+		if c.Config.Introducer == "" {
+			log.Printf(generic_utils.Red+"[agent] leaderAddr is empty, cannot send ack for tupleID: %+v\n"+generic_utils.Reset, tupleID)
+			return fmt.Errorf("leaderAddr is empty, cannot send ack for tupleID: %+v", tupleID)
+		}
+		introducerCName := strings.Split(c.Config.Introducer, ":")[0]
+		if introducerCName == "" {
+			log.Printf(generic_utils.Red+"[worker-agent-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
+			return fmt.Errorf("failed to split Introducer address %s: %w", c.Config.Introducer, err)
+		}
+
+		destinationEndpoint = introducerCName + c.Config.RainstormHTTP
+	}
+
+	url := fmt.Sprintf("%s/worker/tuple_ack", destinationEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	log.Printf(generic_utils.Pink+"[worker-agent-client] sending tuple_ack to %s for tupleID %+v\n"+generic_utils.Reset, url, tupleID)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for tuple_ack %+v: %v\n"+generic_utils.Reset, url, tupleID, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf(generic_utils.Red+"[worker-agent-client] tuple_ack request to %s returned %s for tupleID %+v\n"+generic_utils.Reset,
+			destinationEndpoint, resp.Status, tupleID)
+	}
+	return nil
+}

@@ -11,6 +11,7 @@ import (
 	"rainstorm-g33/rainstorm/cmd/client"
 	"rainstorm-g33/rainstorm/cmd/server"
 	"rainstorm-g33/rainstorm/core"
+	routing_utils "rainstorm-g33/rainstorm/utils"
 	generic_utils "rainstorm-g33/utils"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ type Leader struct {
 	taskMapVersion  atomic.Int64                      // increments on every change
 	httpClient      *client.HTTPClient
 	TasksPerStage   map[int]int // No. of tasks per stage, stage index -> no. of tasks
+	source          *Source
 	Handlers        server.Handlers
 	RainstormConfig core.RainstormConfig
 	jobInitialized  bool // has the job been started?
@@ -55,6 +57,7 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 		OnStartRainstorm:   l.StartJob,
 		OnKillTaskFromUser: l.KillTaskRequestFromUser,
 		OnGetTaskMap:       l.GetTaskMap,
+		OnTupleAck:         l.HandleTupleAck,
 		// OnStart/OnStop can be nil on leader
 	}
 
@@ -68,18 +71,6 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 		return l
 	}
 	_ = l.UpdateWorkersFromMembership(firstEv.Members, firstEv.SelfID)
-
-	//// Initial task assignment: old map is empty, new map is after InitTasks
-	//oldTaskMap := make(map[int]map[int]core.WorkerInfo)
-	//l.InitTasks() // Initial assignment
-	//l.mu.Lock()
-	//workers := l.cloneWorkersWithoutLock()
-	//newTaskMap := l.cloneTaskMapWithoutLock()
-	//l.mu.Unlock()
-	//// Broadcast the new task map to all workers before making RPCs to start tasks because
-	//// initially the task map is empty.
-	//l.httpClient.BroadcastTaskMap(workers, newTaskMap, int(l.taskMapVersion.Load()))
-	//l.CallRPCs(oldTaskMap, newTaskMap)
 
 	// Keeps running in the background to update workers on membership changes
 	go func() {
@@ -134,7 +125,15 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	// Then actually start/stop tasks based on the plan
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
-	source := NewSource(l.RainstormConfig.RainstormSourceDir, l.RainstormConfig.RainstormSourceFileName, l.RainstormConfig.JobConfig.InputRate)
+	source := NewSource(l,
+		l.RainstormConfig.RainstormSourceDir,
+		l.RainstormConfig.RainstormSourceFileName,
+		l.RainstormConfig.JobConfig.InputRate,
+	)
+
+	l.source = source // store in Leader struct
+	source.Start()
+
 	// Log source creation
 	log.Printf("[leader] Source: created source with dir=%s file=%s inputRate=%d\n", source.SourceFileDir, source.SourceFileName, source.InputRate)
 
@@ -303,8 +302,8 @@ func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
 	for stage, stageTasks := range l.taskMap {
 		for tIdx, w := range stageTasks {
 			workerTasks[w.NodeID] = append(workerTasks[w.NodeID], core.TaskID{
-				Stage: stage,
-				Index: tIdx,
+				Stage:     stage,
+				TaskIndex: tIdx,
 			})
 			totalTasks++
 		}
@@ -419,7 +418,7 @@ func (l *Leader) rebalanceOnWorkerJoinWithoutLock(newWorker core.WorkerInfo) {
 			if _, ok := l.taskMap[t.Stage]; !ok {
 				l.taskMap[t.Stage] = make(map[int]core.WorkerInfo)
 			}
-			l.taskMap[t.Stage][t.Index] = wInfo
+			l.taskMap[t.Stage][t.TaskIndex] = wInfo
 		}
 	}
 
@@ -506,7 +505,7 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	}
 
 	// If it already exists, do nothing.
-	if _, exists := l.taskMap[t.Stage][t.Index]; exists {
+	if _, exists := l.taskMap[t.Stage][t.TaskIndex]; exists {
 		log.Println("Task", t, "already exists, skipping join")
 		return
 	}
@@ -545,7 +544,7 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 		return
 	}
 
-	l.taskMap[t.Stage][t.Index] = l.workers[best]
+	l.taskMap[t.Stage][t.TaskIndex] = l.workers[best]
 }
 
 // handleTaskFailureWithoutLock handles a killed task: it reassigns the same
@@ -559,14 +558,14 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 		return nil
 	}
 
-	_, ok = stageTasks[t.Index]
+	_, ok = stageTasks[t.TaskIndex]
 	if !ok {
 		log.Println("No record of task", t, "in stage", t.Stage)
 		return nil
 	}
 
 	// Remove the old assignment (we'll reassign it).
-	delete(stageTasks, t.Index)
+	delete(stageTasks, t.TaskIndex)
 	l.taskMap[t.Stage] = stageTasks
 
 	// We do this because it is possible that the task gets reassigned to the same worker.
@@ -611,7 +610,7 @@ func (l *Leader) handleTaskFailureWithoutLock(t core.TaskID) map[int]map[int]cor
 	newWorkerInfo := l.workers[best]
 
 	// Update the mapping: this logical task still exists, just moved/restarted.
-	stageTasks[t.Index] = newWorkerInfo
+	stageTasks[t.TaskIndex] = newWorkerInfo
 
 	return oldSnapshot
 }
@@ -623,7 +622,7 @@ func (l *Leader) handleTaskLeaveWithoutLock(t core.TaskID) {
 	if !ok {
 		return
 	}
-	delete(stageTasks, t.Index)
+	delete(stageTasks, t.TaskIndex)
 
 	// Also update TasksPerStage
 	l.TasksPerStage[t.Stage]--
@@ -701,7 +700,7 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 	for stage := range l.taskMap {
 		for idx := range l.taskMap[stage] {
 			workerInfo := l.taskMap[stage][idx]
-			log.Printf("[leader] checking task %+v on worker %+v\n", core.TaskID{Stage: stage, Index: idx}, workerInfo)
+			log.Printf("[leader] checking task %+v on worker %+v\n", core.TaskID{Stage: stage, TaskIndex: idx}, workerInfo)
 			resolvedDNS := strings.TrimSuffix(generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), ".")
 			log.Printf("[leader] comparing resolved DNS %s with target VMAddr %s\n", resolvedDNS, t.VMAddr)
 			// Compare resolved DNS with the requested VMAddr and PID
@@ -711,8 +710,8 @@ func (l *Leader) KillTaskRequestFromUser(t core.KillTaskRequestFromUser) (core.K
 				return core.KilledTaskResponse{}, fmt.Errorf("error converting PID %s to int: %v", t.PID, err)
 			}
 			if resolvedDNS == t.VMAddr && intPID == workerInfo.ProcessID {
-				log.Printf("[leader] found matching task %+v on worker %+v\n", core.TaskID{Stage: stage, Index: idx}, workerInfo)
-				taskIDToKill = core.TaskID{Stage: stage, Index: idx}
+				log.Printf("[leader] found matching task %+v on worker %+v\n", core.TaskID{Stage: stage, TaskIndex: idx}, workerInfo)
+				taskIDToKill = core.TaskID{Stage: stage, TaskIndex: idx}
 				workerID = workerInfo
 				found = true
 				break
@@ -796,7 +795,7 @@ func (l *Leader) buildPlan(
 		oldW, oldOK := get(oldMap, k.stage, k.idx)
 		newW, newOK := get(newMap, k.stage, k.idx)
 
-		t := core.TaskID{Stage: k.stage, Index: k.idx}
+		t := core.TaskID{Stage: k.stage, TaskIndex: k.idx}
 
 		// look up operator/args from JobConfig for this stage
 		sc, ok := l.RainstormConfig.JobConfig.Stages[t.Stage]
@@ -916,7 +915,7 @@ func (l *Leader) rollbackFailedActions(
 			if res.Action.Action == client.ActionStart {
 				log.Printf("[leader] action succeeded: started task %+v on worker %s running on PID: %d using local log file name: %s\n",
 					res.Action.Task, generic_utils.ResolveDNSFromIP(res.Action.Worker.NodeID.NodeIDToString()), res.Action.Worker.ProcessID, res.Action.Worker.LocalLogFileName)
-				l.taskMap[res.Action.Task.Stage][res.Action.Task.Index] = res.Action.Worker
+				l.taskMap[res.Action.Task.Stage][res.Action.Task.TaskIndex] = res.Action.Worker
 			}
 			continue
 		}
@@ -933,7 +932,7 @@ func (l *Leader) rollbackFailedActions(
 			if !oldStageOK {
 				return core.WorkerInfo{}, false
 			}
-			w, ok := oldStageTasks[t.Index]
+			w, ok := oldStageTasks[t.TaskIndex]
 			return w, ok
 		}()
 
@@ -946,19 +945,19 @@ func (l *Leader) rollbackFailedActions(
 		case client.ActionStart:
 			// Start failed: revert to old assignment.
 			if oldHas {
-				l.taskMap[t.Stage][t.Index] = oldWorker
+				l.taskMap[t.Stage][t.TaskIndex] = oldWorker
 			} else {
 				// Task didn't exist before; remove from map if present.
-				delete(l.taskMap[t.Stage], t.Index)
+				delete(l.taskMap[t.Stage], t.TaskIndex)
 			}
 			log.Printf("[leader] rollback: start failed for task %+v, restored old mapping\n", t)
 
 		case client.ActionStop:
 			// Stop failed: revert to old assignment (task still running on old worker).
 			if oldHas {
-				l.taskMap[t.Stage][t.Index] = oldWorker
+				l.taskMap[t.Stage][t.TaskIndex] = oldWorker
 			} else {
-				delete(l.taskMap[t.Stage], t.Index)
+				delete(l.taskMap[t.Stage], t.TaskIndex)
 			}
 			log.Printf("[leader] rollback: stop failed for task %+v, restored old mapping\n", t)
 		}
@@ -992,5 +991,61 @@ func (l *Leader) cloneWorkersWithoutLock() []core.WorkerInfo {
 
 // logPathForTask returns a stable HyDFS log path for this task.
 func (l *Leader) logPathForTask(t core.TaskID) string {
-	return fmt.Sprintf("/rainstorm/logs/stage_%d_task_%d.log", t.Stage, t.Index)
+	return fmt.Sprintf("/rainstorm/logs/stage_%d_task_%d.log", t.Stage, t.TaskIndex)
+}
+
+// ----------------------- Tuple Processing -------------------------------------------
+
+func (l *Leader) RouteSourceTuple(t core.Tuple) {
+	l.mu.Lock()
+
+	stage := 0 // first operator stage
+	taskMapCopy := l.taskMap
+	taskMapVersion := l.taskMapVersion.Load()
+	l.mu.Unlock()
+
+	taskID, destWorker, ok := routing_utils.PickDestination(taskMapCopy, stage, t.Key)
+	if !ok {
+		log.Printf("[leader] no destination for tuple key %q in stage %d", t.Key, stage)
+		return
+	}
+
+	// Exactly-once logging for source output (leader-specific)
+	l.logSourceOutput(t, destWorker, taskID)
+
+	// send via HTTP client (leader-specific)
+	if err := l.httpClient.SendTuple(destWorker, taskID, t, taskMapVersion); err != nil {
+		log.Printf("[leader] failed to send tuple %+v → task %v: %v", t.ID, taskID, err)
+	}
+}
+
+func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
+	// Check if stage received in ACK is -1 (source tuple)
+	if req.TupleID.Stage == -1 {
+		log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
+		return nil
+	} else {
+		log.Printf(generic_utils.Red+
+			"[leader] no such task %+v to deliver tuple ACK for %+v\n"+
+			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
+		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
+	}
+
+	// TODO: Compare received tupleID with pending ACKs and mark as done for exactly-once
+}
+
+// logSourceOutput records the fact that the Source produced tuple t and
+// intends to send it to (worker, taskID). In a full exactly-once design,
+// this would append to a durable log (e.g., HyDFS) before sending.
+//
+// For now, we just log to stdout; you can later wire this into your
+// persistent log writer.
+func (l *Leader) logSourceOutput(t core.Tuple, worker core.WorkerInfo, taskID core.TaskID) {
+	log.Printf(
+		"[leader-log] source OUT tupleID=%+v key=%q destTask=%+v destWorker=%s\n",
+		t.ID,
+		t.Key,
+		taskID,
+		worker.NodeID.NodeIDToString(),
+	)
 }
