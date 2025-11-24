@@ -100,7 +100,7 @@ func Defaults() Config {
 		},
 		RainstormBinaryDir:   "/binaries",
 		RainstormLocalLogDir: "/rainstorm_local_logs",
-		RainstormDatasetDir:  "/rainstorm-g33/rainstorm_datasets",
+		RainstormDatasetDir:  "/rainstorm-g33/rainstorm_dataset",
 
 		// ------------- HyDFS configuration -----------------
 		HydfsHTTP:         ":10010",
