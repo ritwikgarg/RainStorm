@@ -254,9 +254,6 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	self := a.self
 	a.mu.Unlock()
 
-	// Log the output tuple to local log
-	_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v to stage: %d, task: %d at: %d\n", from, t, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
-
 	// Pick destination for the output tuple
 	taskID := core.TaskID{}
 	var destWorker core.WorkerInfo
@@ -267,6 +264,13 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 			log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
 			return
 		}
+	}
+
+	if !lastStage {
+		// Log the output tuple to local log
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v to stage: %d, task: %d at: %d\n", from, t, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
+	} else {
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v at last stage at: %d\n", from, t, time.Now().Unix())
 	}
 
 	// Update the tuple's ID to mark current stage and task as the producer
