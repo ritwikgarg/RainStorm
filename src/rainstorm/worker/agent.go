@@ -29,6 +29,13 @@ type Agent struct {
 	httpClient       *client.HTTPClient
 	Handlers         server.Handlers
 	Config           config.Config
+	TaskEOSState     map[core.TaskID]*TaskEOSState // unified EOS state for all stages
+}
+
+type TaskEOSState struct {
+	Expected           int                      // number of upstream tasks expected to send EOS
+	Seen               map[core.TaskID]struct{} // upstream tasks that have sent EOS
+	DeliveredToRuntime bool                     // have we already delivered EOS into this task’s runtime?
 }
 
 // NewAgent constructs an Agent with a leader address and self WorkerInfo.
@@ -42,6 +49,7 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 		ExactlyOnceState: make(map[core.TaskID]*TaskExactlyOnceState),
 		httpClient:       httpClient,
 		Config:           config,
+		TaskEOSState:     make(map[core.TaskID]*TaskEOSState),
 	}
 
 	a.Handlers = server.Handlers{
@@ -204,6 +212,8 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 	delete(a.tasks, taskID)
 	// EO: drop EO state when task exits
 	delete(a.ExactlyOnceState, taskID)
+	// Clean up EOS state for this task
+	delete(a.TaskEOSState, taskID)
 	a.mu.Unlock()
 
 	if wasStopping {
@@ -258,6 +268,14 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 		tes.AppendINLog(req.Tuple.ID)
 	}
 
+	// -------- EOS HANDLING --------
+
+	if req.Tuple.Type == core.EOS {
+		upstreamProducer := req.Tuple.ID.ToTaskID() // producer task of this tuple
+		a.handleEOSForTask(req.TaskID, upstreamProducer, tr, req.Tuple)
+		return nil
+	}
+
 	if err := tr.Deliver(req.Tuple); err != nil {
 		log.Printf(generic_utils.Red+
 			"[worker-agent] failed to enqueue tuple %+v for task %+v: %v\n"+
@@ -273,7 +291,14 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 
 // handleTaskOutput is invoked when a local task finishes processing a tuple
 // and emits a downstream tuple.
-func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *os.File, taskRuntimeStage int, taskRuntimeIndex int, sequenceNumber int64) {
+func (a *Agent) handleTaskOutput(
+	from core.TaskID,
+	t core.Tuple,
+	localLogFile *os.File,
+	taskRuntimeStage int,
+	taskRuntimeIndex int,
+	sequenceNumber int64,
+) {
 	nextStage := from.Stage + 1
 	var lastStage bool
 
@@ -285,8 +310,16 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		return
 	}
 
+	isEOS := (t.Type == core.EOS)
+
 	if !lastStage {
-		log.Printf("[agent] task: %+v emitted tuple %+v to next stage %d\n", from, t.ID, nextStage)
+		if isEOS {
+			log.Printf("[agent] task: %+v emitted EOS tuple %+v to next stage %d (will broadcast)\n",
+				from, t.ID, nextStage)
+		} else {
+			log.Printf("[agent] task: %+v emitted DATA tuple %+v to next stage %d\n",
+				from, t.ID, nextStage)
+		}
 	}
 
 	a.mu.Lock()
@@ -296,11 +329,14 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	tes := a.ExactlyOnceState[from] // EO state for this producer task
 	a.mu.Unlock()
 
-	// Pick destination for the output tuple
-	taskID := core.TaskID{}
-	var destWorker core.WorkerInfo
-	var ok bool
-	if !lastStage {
+	// For DATA tuples, we still pick a single destination by key.
+	// For EOS tuples, we won't hash; we'll broadcast instead.
+	var (
+		taskID     core.TaskID
+		destWorker core.WorkerInfo
+		ok         bool
+	)
+	if !lastStage && !isEOS {
 		taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
 		if !ok {
 			log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
@@ -319,6 +355,7 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		ID:    updatedProducerInTupleID,
 		Key:   t.Key,
 		Value: t.Value,
+		Type:  t.Type,
 	}
 
 	updatedProducerTaskID := core.TaskID{
@@ -326,48 +363,75 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		TaskIndex: taskRuntimeIndex,
 	}
 
-	if !lastStage {
-		// Log the output tuple to local log
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n", updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
-	} else {
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q at last stage at: %d\n", updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value, time.Now().Unix())
+	// ---- Local log (for debugging) ----
+	switch {
+	case !lastStage && !isEOS:
+		_, _ = fmt.Fprintf(localLogFile,
+			"[task-runtime] task: %+v emitted DATA tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n",
+			updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value,
+			taskID.Stage, taskID.TaskIndex, time.Now().Unix(),
+		)
+	case !lastStage && isEOS:
+		_, _ = fmt.Fprintf(localLogFile,
+			"[task-runtime] task: %+v emitted EOS tuple: ID=%+v Key=%q to next stage %d at: %d\n",
+			updatedProducerTaskID, newTuple.ID, newTuple.Key, nextStage, time.Now().Unix(),
+		)
+	default: // lastStage
+		_, _ = fmt.Fprintf(localLogFile,
+			"[task-runtime] task: %+v emitted tuple at last stage: ID=%+v Key=%q Value=%q Type=%v at: %d\n",
+			updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value, newTuple.Type, time.Now().Unix(),
+		)
 	}
 
 	// 1) Add updated output tuple on HyDFS (IN/OUT logs for exactly-once)
-	// EO: record OUT + pending for this producer (except maybe at last stage if
-	// you decide to treat sink outputs differently).
+	// EO: record OUT + pending for this producer
+	// only track DATA tuples in Pending/OUT
 	if tes != nil {
-		tupleData := core.TupleData{
-			Key:   newTuple.Key,
-			Value: newTuple.Value,
+		if !isEOS {
+			tupleData := core.TupleData{
+				Key:   newTuple.Key,
+				Value: newTuple.Value,
+			}
+			tes.MarkTuplePending(newTuple.ID, tupleData)
+			tes.AppendOUTLog(newTuple.ID, tupleData, false)
+		} else {
+			tes.AppendEOSLog()
 		}
-		tes.MarkTuplePending(newTuple.ID, tupleData)
-		tes.AppendOUTLog(newTuple.ID, tupleData, false)
 	}
 
 	// 2) Send tuple to next stage (if not last stage)
 	if !lastStage {
-		if destWorker.NodeID == self.NodeID {
-			log.Printf("[agent] task: %+v is delivering tuple %+v locally to %v\n", from, t.ID, taskID)
-			// local delivery
-			req := core.DeliverTupleRequest{
-				TaskID:         taskID,
-				Tuple:          newTuple,
-				TaskMapVersion: version,
-			}
-			if err := a.ProcessIncomingTuple(req); err != nil {
-				log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
-			}
+		if isEOS {
+			// For EOS: broadcast to ALL tasks in nextStage.
+			log.Printf("[agent] task: %+v broadcasting EOS to all tasks in stage %d\n",
+				from, nextStage)
+
+			// This will create fresh EOS tuples per downstream task.
+			go a.httpClient.BroadcastEOSToNextStageTasks(nextStage, taskMapCopy, version)
 		} else {
-			log.Printf("[agent] task: %+v is delivering tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
-			// remote delivery via HTTP
-			if err := a.httpClient.SendTuple(destWorker, taskID, newTuple, version); err != nil {
-				log.Printf("[agent] failed to send tuple %+v → %v: %v", newTuple.ID, taskID, err)
+			// DATA tuple: normal hashed routing as before.
+			if destWorker.NodeID == self.NodeID {
+				log.Printf("[agent] task: %+v is delivering DATA tuple %+v locally to %v\n", from, t.ID, taskID)
+				// local delivery
+				req := core.DeliverTupleRequest{
+					TaskID:         taskID,
+					Tuple:          newTuple,
+					TaskMapVersion: version,
+				}
+				if err := a.ProcessIncomingTuple(req); err != nil {
+					log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
+				}
+			} else {
+				log.Printf("[agent] task: %+v is delivering DATA tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
+				// remote delivery via HTTP
+				if err := a.httpClient.SendTuple(destWorker, taskID, newTuple, version); err != nil {
+					log.Printf("[agent] failed to send tuple %+v → %v: %v", newTuple.ID, taskID, err)
+				}
 			}
 		}
 	}
 
-	// 3) Deliver ACK back to upstream task/source (producer of t.ID).
+	// 3) Deliver ACK back to upstream task/source (producer in t.ID).
 	//    That upstream might be source (Stage == -1) or another task.
 	go func() {
 		var upstreamWorker core.WorkerInfo
@@ -389,6 +453,17 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 				t.ID, upstreamWorker, err)
 		}
 	}()
+
+	if lastStage && isEOS {
+		log.Printf("[agent] task: %+v emitted final EOS tuple at last stage; notifying leader of completion\n", from)
+		// Notify leader that this final stage task has completed.
+		go func() {
+			if err := a.httpClient.NotifyLeaderFinalStageTaskCompleted(updatedProducerTaskID, a.self); err != nil {
+				log.Printf("[agent] failed to notify leader of final stage task %+v completion: %v",
+					updatedProducerTaskID, err)
+			}
+		}()
+	}
 }
 
 // HandleTupleAck is invoked when this agent (on some worker) receives an ACK
@@ -415,4 +490,78 @@ func (a *Agent) HandleTupleAck(req core.TupleAckRequest) error {
 	log.Printf("[worker-agent] handled ACK for tuple %+v at producer task %+v\n",
 		req.TupleID, producerTask)
 	return nil
+}
+
+func (a *Agent) handleEOSForTask(
+	destTask core.TaskID,
+	upstream core.TaskID,
+	tr *TaskRuntime,
+	eosTuple core.Tuple,
+) {
+	a.mu.Lock()
+
+	st, ok := a.TaskEOSState[destTask]
+	if !ok {
+		// First time we see EOS for this task: initialize its state -> compute how many upstream tasks exist
+		prevStage := destTask.Stage - 1
+		// TODO: handle case when prevStage is -1 (source stage)
+		upstreamStageMap, ok2 := a.taskMap[prevStage]
+		if !ok2 {
+			log.Printf("[agent] handleEOSForStage: no upstream stage %d for task %+v",
+				prevStage, destTask)
+			return
+		}
+
+		st = &TaskEOSState{
+			Expected: len(upstreamStageMap),                                 // number of upstream tasks
+			Seen:     make(map[core.TaskID]struct{}, len(upstreamStageMap)), // enough for small N
+		}
+		a.TaskEOSState[destTask] = st
+	}
+
+	// If we've already delivered EOS to this runtime, ignore any further EOS.
+	if st.DeliveredToRuntime {
+		a.mu.Unlock()
+		log.Printf("[agent] duplicate EOS for task %+v; EOS already delivered to runtime\n",
+			destTask)
+		return
+	}
+
+	// Record that we’ve seen EOS from this upstream task
+	if _, already := st.Seen[upstream]; already {
+		// duplicate EOS from same upstream; ignore
+		return
+	}
+	st.Seen[upstream] = struct{}{} // mark as seen
+	seenCount := len(st.Seen)
+	expected := st.Expected
+	a.mu.Unlock()
+
+	log.Printf("[agent] task: %+v saw EOS from upstream task: %+v (%d/%d)\n",
+		destTask, upstream, seenCount, expected)
+
+	// If we've not yet seen all upstream EOS, do nothing more.
+	if seenCount < expected {
+		return
+	}
+
+	// Now we have EOS from *all* upstream tasks; deliver exactly one EOS
+	// into the operator runtime for this task.
+	a.mu.Lock()
+	st.DeliveredToRuntime = true
+	a.mu.Unlock()
+
+	log.Printf("[agent] last stage task %+v has EOS from ALL upstream tasks; injecting final EOS to runtime\n",
+		destTask)
+
+	// All upstream tasks have sent EOS: now it is safe to tell the operator
+	// to flush its aggregates. We inject one EOS tuple into the TaskRuntime.
+
+	// We MUST deliver outside of agent lock, but we already deferred Unlock above.
+	go func() {
+		if err := tr.Deliver(eosTuple); err != nil {
+			log.Printf("[agent] failed to inject EOS into last stage task %+v: %v",
+				destTask, err)
+		}
+	}()
 }

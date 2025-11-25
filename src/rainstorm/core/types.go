@@ -40,11 +40,19 @@ type TupleID struct {
 	Seq       uint64 `json:"seq"` // monotonically increasing sequence number
 }
 
+type TupleType string
+
+const (
+	Data TupleType = "DATA"
+	EOS  TupleType = "EOS"
+)
+
 // Tuple is the unit of data passed between stages.
 type Tuple struct {
-	ID    TupleID `json:"id"` // This ID indicates the origin of the tuple
-	Key   string  `json:"key"`
-	Value string  `json:"value"`
+	ID    TupleID   `json:"id"` // This ID indicates the origin of the tuple
+	Type  TupleType `json:"type"`
+	Key   string    `json:"key"`
+	Value string    `json:"value"`
 }
 
 type TupleData struct {

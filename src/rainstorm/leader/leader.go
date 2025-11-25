@@ -31,13 +31,12 @@ type Leader struct {
 	TasksPerStage          map[int]int // No. of tasks per stage, stage index -> no. of tasks
 	Source                 *Source
 	SourceExactlyOnceState *SourceExactlyOnceState
+	finalStageCompleted    map[core.TaskID]bool // which final-stage tasks have reported completion for the current job
 	Handlers               server.Handlers
 	RainstormConfig        core.RainstormConfig
 	CurrentJobID           string // current job ID
 	JobInitialized         bool   // has the job been started?
 	cancel                 func()
-	// NStages        int         // No. of stages in the pipeline
-	// JobConfig      core.JobConfig
 }
 
 // NewLeader creates a new Leader.
@@ -110,6 +109,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	l.RainstormConfig.JobConfig = cfg.JobConfig
 
 	l.JobInitialized = true
+	l.finalStageCompleted = make(map[core.TaskID]bool) // reset per job
 
 	// oldTaskMap is empty at first job start
 	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
@@ -148,6 +148,71 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	log.Printf("[leader] StartJob: config used: %+v\n", l.RainstormConfig)
 
 	return l.RainstormConfig, nil
+}
+
+func (l *Leader) StopJob() error {
+	l.mu.Lock()
+
+	if !l.JobInitialized {
+		l.mu.Unlock()
+		log.Println("[leader] StopJob: no active job, ignoring")
+		return nil
+	}
+
+	log.Printf("[leader] StopJob: stopping current job %s\n", l.CurrentJobID)
+
+	// Snapshot old assignments so CallRPCs can compute the diff.
+	oldTaskMap := l.cloneTaskMapWithoutLock()
+
+	// Replace taskMap with an empty one (no tasks anywhere).
+	l.taskMap = make(map[int]map[int]core.WorkerInfo)
+
+	// Clear TasksPerStage.
+	for s := range l.TasksPerStage {
+		l.TasksPerStage[s] = 0
+	}
+
+	// New (empty) map snapshot.
+	newTaskMap := l.cloneTaskMapWithoutLock()
+
+	// Bump the task map version for this change.
+	version := l.taskMapVersion.Add(1)
+
+	// Snapshot workers, source, etc.
+	workers := l.cloneWorkersWithoutLock()
+	src := l.Source
+
+	// Clear job-specific leader state.
+	l.JobInitialized = false
+	l.CurrentJobID = ""
+	l.Source = nil
+	l.SourceExactlyOnceState = nil
+	l.finalStageCompleted = nil
+
+	// Clear stored cfg so nothing accidentally reads stale values.
+	l.RainstormConfig.NStages = 0
+	l.RainstormConfig.NTasksPerStage = 0
+	l.RainstormConfig.RainstormSourceDir = ""
+	l.RainstormConfig.RainstormSourceFileName = ""
+	l.RainstormConfig.HydfsDestFileName = ""
+	l.RainstormConfig = core.RainstormConfig{}
+
+	l.mu.Unlock()
+
+	// 1) Stop the source so no new tuples are injected.
+	if src != nil {
+		src.Stop()
+	}
+
+	// 2) Broadcast the empty task map to all workers so they know
+	//    there should be no running tasks.
+	l.httpClient.BroadcastTaskMap(workers, newTaskMap, version)
+
+	// 3) Use CallRPCs to send StopTask RPCs all tasks (since it computes a diff internally).
+	l.CallRPCs(oldTaskMap, newTaskMap)
+
+	log.Println("[leader] StopJob: job fully stopped")
+	return nil
 }
 
 // UpdateWorkersFromMembership is called when there is a change in membership
@@ -208,6 +273,65 @@ func (l *Leader) UpdateWorkersFromMembership(list []store.MemberEntry, selfID no
 
 	l.workers = workersFromMembership
 	return taskUpdates
+}
+
+// ------------------------ Final stage task completion ------------------------
+
+func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedRequest) error {
+	log.Printf("[leader] received final_stage_task_completed: task=%+v worker=%+v\n",
+		req.TaskID, req.WorkerInfo)
+
+	l.mu.Lock()
+
+	if !l.JobInitialized {
+		log.Printf("[leader] HandleFinalStageTaskCompleted: job not initialized; ignoring for task=%+v\n", req.TaskID)
+		return nil
+	}
+
+	// Sanity: ensure this is actually the last stage
+	lastStage := l.RainstormConfig.NStages - 1
+	if req.TaskID.Stage != lastStage {
+		log.Printf("[leader] HandleFinalStageTaskCompleted: task=%+v is not in last stage (%d); ignoring\n",
+			req.TaskID, lastStage)
+		return nil
+	}
+
+	if l.finalStageCompleted == nil {
+		l.finalStageCompleted = make(map[core.TaskID]bool)
+	}
+
+	// Deduplicate
+	if l.finalStageCompleted[req.TaskID] {
+		log.Printf("[leader] HandleFinalStageTaskCompleted: duplicate completion report for task=%+v; ignoring\n",
+			req.TaskID)
+		return nil
+	}
+
+	l.finalStageCompleted[req.TaskID] = true
+
+	completed := len(l.finalStageCompleted)
+	totalFinalTasks := l.TasksPerStage[lastStage]
+
+	log.Printf("[leader] final-stage progress: %d/%d tasks completed (just got completion from TaskID: %v)\n",
+		completed, totalFinalTasks, req.TaskID)
+
+	if completed < totalFinalTasks {
+		// Not all final-stage tasks are done yet.
+		return nil
+	}
+
+	// All final-stage tasks finished → stop the job.
+	log.Printf("[leader] all %d final-stage tasks completed; stopping job\n", totalFinalTasks)
+
+	l.mu.Unlock()
+	err := l.StopJob()
+
+	if err != nil {
+		log.Printf("[leader] StopJob failed after all final-stage tasks completed: %v\n", err)
+		return err
+	}
+
+	return nil
 }
 
 // ----------------------- Task failure handling ----------------------
@@ -1044,6 +1168,17 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
 		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
 	}
+}
+
+func (l *Leader) BroadcastEOSToNextStage() {
+	l.mu.Lock()
+
+	nextStage := 0
+	taskMapCopy := l.taskMap
+	version := l.taskMapVersion.Load()
+	l.mu.Unlock()
+
+	l.httpClient.BroadcastEOSToNextStageTasks(nextStage, taskMapCopy, version)
 }
 
 // logSourceOutput records the fact that the Source produced tuple t and

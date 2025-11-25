@@ -91,6 +91,7 @@ func (s *Source) run() {
 			ID:    tupleID,
 			Key:   strconv.Itoa(int(curSeq)),
 			Value: value,
+			Type:  core.Data,
 		}
 
 		tupleData := core.TupleData{
@@ -105,6 +106,9 @@ func (s *Source) run() {
 
 		time.Sleep(delay)
 	}
+
+	log.Printf("[source] reached end of source file %s, sending EOS to next stage\n", filePath)
+	s.leader.BroadcastEOSToNextStage()
 
 	if err := scanner.Err(); err != nil {
 		log.Printf("[source] read error: %v", err)

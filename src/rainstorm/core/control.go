@@ -80,3 +80,8 @@ type DeliverTupleResponse struct {
 type TupleAckRequest struct {
 	TupleID TupleID `json:"tuple_id"` // which tuple is done
 }
+
+type FinalStageTaskCompletedRequest struct {
+	TaskID     TaskID     `json:"task"`
+	WorkerInfo WorkerInfo `json:"worker_info"`
+}

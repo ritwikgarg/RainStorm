@@ -20,7 +20,8 @@ type Handlers struct {
 	OnTaskMapUpdate func(core.TaskMapPayload) error
 
 	// For leader: implement OnTaskFailed.
-	OnTaskFailed func(core.TaskFailedRequest) error
+	OnTaskFailed              func(core.TaskFailedRequest) error
+	OnFinalStageTaskCompleted func(core.FinalStageTaskCompletedRequest) error
 
 	// For user -> leader: implement StartRainstorm, KillTask, GetTaskMap.
 	OnStartRainstorm   func(core.RainstormConfig) (core.RainstormConfig, error)
@@ -58,6 +59,7 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 
 	// ---- Worker -> Leader endpoints ----
 	mux.HandleFunc("POST /leader/task_failed", s.handleTaskFailed)
+	mux.HandleFunc("POST /leader/final_stage_task_completed", s.handleFinalStageTaskCompleted)
 
 	// ---- User -> Leader endpoints ----
 	mux.HandleFunc("POST /user/start_rainstorm", s.handleStartRainstorm)
@@ -198,6 +200,38 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+
+	w.WriteHeader(http.StatusOK)
+}
+
+func (s *HTTPServer) handleFinalStageTaskCompleted(w http.ResponseWriter, r *http.Request) {
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	defer r.Body.Close()
+
+	var req core.FinalStageTaskCompletedRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	// Log request
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received final_stage_task_completed request: %+v\n\n"+generic_utils.Reset, req)
+
+	if s.handlers.OnFinalStageTaskCompleted == nil {
+		http.Error(w, "no final_stage_task_completed handler configured", http.StatusInternalServerError)
+		return
+	}
+
+	if err := s.handlers.OnFinalStageTaskCompleted(req); err != nil {
+		http.Error(w, fmt.Sprintf("failed to handle final_stage_task_completed: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled final_stage_task_completed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	w.WriteHeader(http.StatusOK)
 }

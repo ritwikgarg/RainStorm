@@ -161,12 +161,12 @@ func (tr *TaskRuntime) stdoutReaderLoop() {
 			tr.req.TaskID, out.ID, out.Key, out.Value,
 		)
 
-		// Increment sequence number
-		seqNum := tr.SequenceNumber.Add(1)
-
 		if tr.onOutputTuple != nil {
-			tr.onOutputTuple(tr.req.TaskID, out, tr.LocalLogFile, tr.req.TaskID.Stage, tr.req.TaskID.TaskIndex, seqNum)
+			tr.onOutputTuple(tr.req.TaskID, out, tr.LocalLogFile, tr.req.TaskID.Stage, tr.req.TaskID.TaskIndex, tr.SequenceNumber.Load())
 		}
+
+		// Increment sequence number for next tuple
+		tr.SequenceNumber.Add(1)
 	}
 
 	if err := scanner.Err(); err != nil {

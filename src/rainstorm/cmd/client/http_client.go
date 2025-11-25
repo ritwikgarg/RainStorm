@@ -293,6 +293,72 @@ func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int
 	}
 }
 
+func (c *HTTPClient) BroadcastEOSToNextStageTasks(nextStage int, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
+	log.Printf(generic_utils.Yellow + "[rainstorm-http-client] broadcasting EOS to next stage tasks\n" + generic_utils.Reset)
+	for tidx, worker := range taskMap[nextStage] {
+		// Send to each worker in separate goroutine
+		go func(w core.WorkerInfo) {
+			tid := core.TupleID{
+				Stage:     -1,
+				TaskIndex: 0,
+			}
+			t := core.Tuple{
+				ID:   tid,
+				Type: core.EOS,
+			}
+			forTaskID := core.TaskID{
+				Stage:     nextStage,
+				TaskIndex: tidx,
+			}
+
+			req := core.DeliverTupleRequest{
+				TaskID:         forTaskID,
+				Tuple:          t,
+				TaskMapVersion: taskMapVersion,
+			}
+
+			body, err := json.Marshal(&req)
+			if err != nil {
+				log.Printf(generic_utils.Red+"[rainstorm-http-client] failed to marshal EOSTaskRequest for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				return
+			}
+
+			workerEndpoint, err := http_utils.ResolveReplicaEndpoint(w.NodeID, c.Config)
+			if err != nil {
+				log.Printf(generic_utils.Red+"[rainstorm-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				return
+			}
+
+			url := fmt.Sprintf("%s/worker/deliver_tuple", workerEndpoint)
+			url = http_utils.EnsureHTTPBase(url)
+			log.Printf(generic_utils.Pink+"[rainstorm-http-client] sending EOS to %s for task %+v\n"+generic_utils.Reset, url, forTaskID)
+
+			resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+
+			if err != nil {
+				log.Printf(generic_utils.Red+"[rainstorm-http-client] http POST %s failed for worker %v: %v\n"+generic_utils.Reset, url, w.NodeID, err)
+				return
+			}
+			defer resp.Body.Close()
+
+			// If we receive an error in the response, log it but don't cause any side effects.
+			var respBody core.DeliverTupleResponse
+			if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
+				log.Printf(generic_utils.Red+"[rainstorm-http-client] failed to decode DeliverTupleResponse while delivering EOS for %+v: %v\n"+generic_utils.Reset, forTaskID, err)
+				return
+			}
+
+			if resp.StatusCode != http.StatusOK {
+				log.Printf(generic_utils.Red+"[rainstorm-http-client] EOS request to %s returned %s for worker %v\n"+generic_utils.Reset,
+					workerEndpoint, resp.Status, w.NodeID)
+			}
+
+			log.Printf(generic_utils.Pink+"[rainstorm-http-client] successfully sent EOS for task %+v to worker %v\n"+generic_utils.Reset, forTaskID, worker.NodeID)
+
+		}(worker)
+	}
+}
+
 // notifyLeaderTaskFailed sends a TaskFailedRequest to the leader's /task_failed endpoint.
 func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.WorkerInfo, exitErr error) {
 	req := core.TaskFailedRequest{
@@ -337,6 +403,53 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] task_failed request to %s returned %s for task %+v\n"+generic_utils.Reset,
 			leaderEndpoint, resp.Status, taskID)
 	}
+}
+
+func (c *HTTPClient) NotifyLeaderFinalStageTaskCompleted(taskID core.TaskID, workerInfo core.WorkerInfo) error {
+	req := core.FinalStageTaskCompletedRequest{
+		TaskID:     taskID,
+		WorkerInfo: workerInfo,
+	}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to marshal FinalStageTaskCompletedRequest for %+v: %v\n"+generic_utils.Reset, taskID, err)
+		return err
+	}
+
+	if c.Config.Introducer == "" {
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] leaderAddr is empty, cannot notify final stage task completion for %+v\n"+generic_utils.Reset, taskID)
+		return fmt.Errorf("leaderAddr is empty, cannot notify final stage task completion for %+v", taskID)
+	}
+
+	// Split c.Config.Introducer on :, and change the port to Rainstorm HTTP port
+	// We get a domain name and not an IP address here.
+	introducerCName := strings.Split(c.Config.Introducer, ":")[0]
+	if introducerCName == "" {
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
+		return fmt.Errorf("failed to split Introducer address %s: %w", c.Config.Introducer, err)
+	}
+
+	leaderEndpoint := introducerCName + c.Config.RainstormHTTP
+
+	url := fmt.Sprintf("%s/leader/final_stage_task_completed", leaderEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+	log.Printf(generic_utils.Pink+"[rainstorm-worker-agent-http-client] sending final_stage_task_completed to %s for task %+v\n"+generic_utils.Reset, url, taskID)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] http POST %s failed for final_stage_task_completed %+v: %v\n"+generic_utils.Reset, url, taskID, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] final_stage_task_completed request to %s returned %s for task %+v\n"+generic_utils.Reset,
+			leaderEndpoint, resp.Status, taskID)
+		return fmt.Errorf("final_stage_task_completed request to %s returned %s for task %+v",
+			leaderEndpoint, resp.Status, taskID)
+	}
+	return nil
 }
 
 func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, t core.Tuple, taskMapVersion int64) error {
