@@ -45,12 +45,12 @@ type TupleID struct {
 type Tuple struct {
 	ID    TupleID `json:"id"` // This ID indicates the origin of the tuple
 	Key   string  `json:"key"`
-	Value []byte  `json:"value"`
+	Value string  `json:"value"`
 }
 
 type TupleData struct {
 	Key   string `json:"key"`
-	Value []byte `json:"value"`
+	Value string `json:"value"`
 }
 
 func (id TupleID) ToTaskID() TaskID {

@@ -90,7 +90,7 @@ func (s *Source) run() {
 		tuple := core.Tuple{
 			ID:    tupleID,
 			Key:   strconv.Itoa(int(curSeq)),
-			Value: []byte(value),
+			Value: value,
 		}
 
 		tupleData := core.TupleData{
