@@ -41,9 +41,11 @@ func main() {
 
 		// -------- 1. Decode JSON Tuple --------
 		var t Tuple
+        fmt.Fprintln(os.Stderr, "[DEBUG] input line:", line)
 		if err := json.Unmarshal([]byte(line), &t); err != nil {
 			continue
 		}
+        fmt.Fprintln(os.Stderr, "[DEBUG] unmarshall output:", t)
 
 		csvLine := string(t.Value) // convert []byte CSV to string
 
