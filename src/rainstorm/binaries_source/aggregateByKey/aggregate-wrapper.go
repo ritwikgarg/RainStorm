@@ -111,9 +111,11 @@ func main() {
 			}
 			fmt.Println(string(outBytes))
 			logger.Println("Emitted EOS tuple, terminating.")
-		} else if t.Type == Data {
+		} else {
 			// Aggregate counts
+			logger.Println("Aggregating key:", t.Key)
 			counts[t.Key]++
+			logger.Println("Current count for key", t.Key, "is", counts[t.Key])
 		}
 	}
 
