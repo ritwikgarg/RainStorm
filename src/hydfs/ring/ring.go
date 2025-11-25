@@ -1,7 +1,6 @@
 package ring
 
 import (
-	"fmt"
 	"log"
 	nodeid "rainstorm-g33/membership/node"
 	generic_utils "rainstorm-g33/utils"

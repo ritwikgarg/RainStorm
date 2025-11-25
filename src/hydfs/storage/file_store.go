@@ -2,11 +2,12 @@ package storage
 
 import (
 	"fmt"
-	ids "rainstorm-g33/hydfs/utils"
-	nodeid "rainstorm-g33/membership/node"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	ids "rainstorm-g33/hydfs/utils"
+	nodeid "rainstorm-g33/membership/node"
 	"strconv"
 	"sync"
 	"time"
