@@ -38,7 +38,7 @@ func init() {
 	// Log file path using current timestamp
 	filename := fmt.Sprintf("grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
 	f, err := os.OpenFile(filename,
-		os.O_CREATE|os.O_WRONLY, 0644)
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 
 	if err != nil {
 		// Fall back to stderr ONLY if log file fails

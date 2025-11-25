@@ -39,7 +39,7 @@ func init() {
 	// Log file path using current timestamp
 	filename := fmt.Sprintf("grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
 	f, err := os.OpenFile(filename,
-		os.O_CREATE|os.O_WRONLY, 0644)
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 
 	if err != nil {
 		// Fall back to stderr ONLY if log file fails
@@ -67,9 +67,12 @@ func main() {
 	for sc.Scan() {
 		line := sc.Text()
 
+		logger.Println("Input line:", line)
+
 		// -------- 1. Parse input tuple --------
 
 		var t Tuple
+
 
 		if err := json.Unmarshal([]byte(line), &t); err != nil {
 			logger.Println("Failed to parse input tuple:", err)
@@ -95,9 +98,6 @@ func main() {
 					continue
 				}
 				fmt.Println(string(outBytes))
-
-
-				
 			}
 		} else if t.Type == Data {
 			// Aggregate counts
