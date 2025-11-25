@@ -152,7 +152,8 @@ func main() {
 	for sc.Scan() {
 		line := sc.Text()
 
-		logger.Println("Input JSON tuple:", line)
+		logger.Println("Input line:", line)
+		logger.Println("\n")
 
 		// -------- 1. Decode JSON Tuple --------
 		var t Tuple
@@ -162,8 +163,13 @@ func main() {
 		}
 
 		logger.Println("Decoded tuple:", t)
+		logger.Println("\n")
+
 
 		csvLine := string(t.Value)
+		logger.Println("t.Value (csvLine):", csvLine)
+        logger.Println("\n")
+
 
 		// -------- 2. Perform grep on FULL CSV line --------
 		if !strings.Contains(csvLine, pattern) {
@@ -192,6 +198,9 @@ func main() {
 			Value: t.Value,
 		}
 
+        logger.Println("Built output tuple (before Marshal):", out)
+        logger.Println("\n")
+
 		// -------- 5. Emit JSON to stdout --------
 		b, err := json.Marshal(out)
 		if err != nil {
@@ -200,7 +209,8 @@ func main() {
 		}
 
 		fmt.Println(string(b))
-		logger.Println("Emitted tuple with key:", colValue)
+		logger.Println("Emitted tuple (b):", b)
+		logger.Println("\n")
 	}
 
 	logger.Println("Scanner ended, exiting program.")
