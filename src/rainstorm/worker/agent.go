@@ -502,20 +502,31 @@ func (a *Agent) handleEOSForTask(
 
 	st, ok := a.TaskEOSState[destTask]
 	if !ok {
-		// First time we see EOS for this task: initialize its state -> compute how many upstream tasks exist
+		// First time we see EOS for this task: initialize its state
 		prevStage := destTask.Stage - 1
-		// TODO: handle case when prevStage is -1 (source stage)
-		upstreamStageMap, ok2 := a.taskMap[prevStage]
-		if !ok2 {
-			log.Printf("[agent] handleEOSForStage: no upstream stage %d for task %+v",
-				prevStage, destTask)
-			return
+
+		if prevStage < 0 {
+			// Upstream is the source (Stage = -1). There is effectively a single
+			// upstream “task” from the source.
+			st = &TaskEOSState{
+				Expected: 1,                                 // 1 upstream: the source
+				Seen:     make(map[core.TaskID]struct{}, 1), // mostly unused for source
+			}
+		} else {
+			// Upstream is a real stage; look up all its tasks.
+			upstreamStageMap, ok2 := a.taskMap[prevStage]
+			if !ok2 {
+				log.Printf("[agent] handleEOSForStage: no upstream stage %d for task %+v",
+					prevStage, destTask)
+				return
+			}
+
+			st = &TaskEOSState{
+				Expected: len(upstreamStageMap),                                 // number of upstream tasks
+				Seen:     make(map[core.TaskID]struct{}, len(upstreamStageMap)), // track who sent EOS
+			}
 		}
 
-		st = &TaskEOSState{
-			Expected: len(upstreamStageMap),                                 // number of upstream tasks
-			Seen:     make(map[core.TaskID]struct{}, len(upstreamStageMap)), // enough for small N
-		}
 		a.TaskEOSState[destTask] = st
 	}
 
