@@ -56,7 +56,7 @@ func (r *Ring) Successors(token uint64, ReplicationFactor int) []Node {
 		// Wrap around — token is larger than all existing tokens, so pick the first node
 		i = 0
 	}
-	fmt.Println("Primary replica found at:", r.nodes[i], "->", generic_utils.ResolveDNSFromIP(r.nodes[i].NodeID.NodeIDToString()))
+	log.Println("Primary replica found at:", r.nodes[i], "->", generic_utils.ResolveDNSFromIP(r.nodes[i].NodeID.NodeIDToString()))
 
 	// Check if number of nodes is less than ReplicationFactor
 	if n < ReplicationFactor {

@@ -78,7 +78,7 @@ func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clien
 		return nil, err
 	}
 
-	fmt.Printf("create successful: %s\n", fileTokenStr)
+	log.Printf("[file_store] create successful: %s\n", fileTokenStr)
 	manifestPath := fs.Paths.ManifestPath(fileToken) // path to manifest.json for this fileToken
 	if _, err := os.Stat(manifestPath); err == nil { // check if manifest already exists
 		fmt.Printf("manifest file already exists: %s\n", fileTokenStr)
@@ -103,29 +103,29 @@ func (fs *FileStore) Create(fileName string, r io.Reader, clientID string, clien
 		return nil, err
 	}
 
-	fmt.Printf("create successful: %s (version: %d, bytes: %d)\n", fileName, res.Version, res.Bytes)
+	log.Printf("[file_store] create successful: %s (version: %d, bytes: %d)\n", fileName, res.Version, res.Bytes)
 	return res, nil
 }
 
 func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clientSeq uint64, ts time.Time) (*FileOpResult, error) {
 	fileToken := ids.FileToken64(fileName)
 	fileTokenStr := strconv.FormatUint(fileToken, 10)
-	fmt.Printf("append received: %s (client: %s)\n", fileTokenStr, clientID)
+	log.Printf("[file_store] append received: %s (client: %s)\n", fileTokenStr, clientID)
 
 	// ensure dirs exist
 	ok, err := fs.Paths.FileDirsExist(fileToken)
 	if err != nil {
-		fmt.Printf("file dir does not exist: %s\n", fileTokenStr)
+		log.Printf("[file_store] file dir does not exist: %s\n", fileTokenStr)
 		return nil, os.ErrNotExist
 	}
 	if !ok {
-		fmt.Printf("file does not exist: %s\n", fileTokenStr)
+		log.Printf("[file_store] file does not exist: %s\n", fileTokenStr)
 		return nil, os.ErrNotExist
 	}
 
 	manifestPath := fs.Paths.ManifestPath(fileToken)
 	if _, err := os.Stat(manifestPath); err != nil { // check if manifest already exists
-		fmt.Printf("manifest file doesn't exist: %s\n", fileTokenStr)
+		log.Printf("[file_store] manifest file doesn't exist: %s\n", fileTokenStr)
 		return nil, os.ErrNotExist
 	}
 
@@ -166,7 +166,7 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 	if err := m.NewManifest(manifestPath); err != nil {
 		return nil, err
 	}
-	fmt.Printf("append successful: %s (version: %d, bytes: %d)\n", fileName, m.Version, total)
+	log.Printf("[file_store] append successful: %s (version: %d, bytes: %d)\n", fileName, m.Version, total)
 
 	return &FileOpResult{
 		FileName:  fileName,
@@ -181,14 +181,14 @@ func (fs *FileStore) Append(fileName string, r io.Reader, clientID string, clien
 }
 
 func (fs *FileStore) GetFile(fileName string, w io.Writer) (*GetResult, error) {
-	fmt.Printf("get received: %s\n", fileName)
+	log.Printf("[file_store] get received: %s\n", fileName)
 	fileToken := ids.FileToken64(fileName)
 	fileTokenStr := strconv.FormatUint(fileToken, 10)
 
 	// checks if file exists, if not, no-op
 	ok, err := fs.Paths.FileDirsExist(fileToken)
 	if err != nil {
-		fmt.Printf("file dir does not exist: %s\n", fileTokenStr)
+		log.Printf("[file_store] file dir does not exist: %s\n", fileTokenStr)
 		return nil, os.ErrNotExist
 	}
 	if !ok {
@@ -197,7 +197,7 @@ func (fs *FileStore) GetFile(fileName string, w io.Writer) (*GetResult, error) {
 
 	manifestPath := fs.Paths.ManifestPath(fileToken) // path to manifest.json for this fileToken
 	if _, err := os.Stat(manifestPath); err != nil { // check if manifest already exists
-		fmt.Printf("manifest file does not exist: %s\n", fileTokenStr)
+		log.Printf("[file_store] manifest file does not exist: %s\n", fileTokenStr)
 		return nil, os.ErrNotExist
 	}
 
@@ -218,7 +218,7 @@ func (fs *FileStore) GetFile(fileName string, w io.Writer) (*GetResult, error) {
 		}
 		total += n
 	}
-	fmt.Printf("get successful: %s (version: %d, bytes: %d)\n", fileName, m.Version, total)
+	log.Printf("[file_store] get successful: %s (version: %d, bytes: %d)\n", fileName, m.Version, total)
 
 	return &GetResult{
 		FileName:  fileName,
@@ -230,7 +230,7 @@ func (fs *FileStore) GetFile(fileName string, w io.Writer) (*GetResult, error) {
 
 func (fs *FileStore) GetManifest(fileName string) (*Manifest, error) {
 	fileToken := ids.FileToken64(fileName)
-	fmt.Printf("get manifest received: %s\n", fileName)
+	log.Printf("[file_store] get manifest received: %s\n", fileName)
 
 	manifestPath := fs.Paths.ManifestPath(fileToken)
 	m, err := LoadManifest(manifestPath)
@@ -240,13 +240,13 @@ func (fs *FileStore) GetManifest(fileName string) (*Manifest, error) {
 	if m == nil {
 		return nil, fmt.Errorf("manifest file not found: %s", fileName)
 	}
-	fmt.Printf("get manifest successful: %s (version: %d)\n", fileName, m.Version)
+	log.Printf("[file_store] get manifest successful: %s (version: %d)\n", fileName, m.Version)
 	return m, nil
 }
 
 // storage/file_store_local.go
 func (fs *FileStore) CreateLocalFile(localFileName string, r io.Reader) error {
-	fmt.Printf("create local file received: %s\n", localFileName)
+	log.Printf("[file_store] create local file received: %s\n", localFileName)
 	localFilePath := fs.Paths.LocalFilePath(localFileName)
 
 	// ensure parent dir exists
@@ -261,6 +261,6 @@ func (fs *FileStore) CreateLocalFile(localFileName string, r io.Reader) error {
 	defer f.Close()
 
 	n, err := io.Copy(f, r) // copy INTO the file
-	fmt.Printf("create local file successful: %s (bytes: %d)\n", localFileName, n)
+	log.Printf("[file_store] create local file successful: %s (bytes: %d)\n", localFileName, n)
 	return err
 }
