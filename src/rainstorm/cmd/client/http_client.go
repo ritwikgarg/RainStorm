@@ -109,7 +109,7 @@ func (c *HTTPClient) SendPlan(plan []PlanAction) []ActionResult {
 func (c *HTTPClient) sendStartToWorker(p PlanAction) (core.WorkerInfo, error) {
 	if p.Worker.NodeID.NodeIDToString() == "" {
 		err := fmt.Errorf("worker %v has empty NodeID, cannot start task %+v", p.Worker.NodeID, p.Task)
-		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] %v\n"+generic_utils.Reset, err)
 		return core.WorkerInfo{}, err
 	}
 
@@ -123,22 +123,22 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) (core.WorkerInfo, error) {
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to marshal StartTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to marshal StartTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
 		return core.WorkerInfo{}, err
 	}
 	url := fmt.Sprintf("%s/worker/start_task", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[leader-client] sending start_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] sending start_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] http POST %s failed for task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 	defer resp.Body.Close()
@@ -146,18 +146,18 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) (core.WorkerInfo, error) {
 	var respBody core.StartTaskResponse
 
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to decode StartTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to decode StartTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("start_task on %s returned %s for task %+v: %s",
 			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
-		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] %v\n"+generic_utils.Reset, err)
 		return core.WorkerInfo{}, err
 	}
 
-	log.Printf(generic_utils.Pink+"[leader-client] successfully started task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] successfully started task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
 	return respBody.WorkerInfo, nil
 }
 
@@ -165,7 +165,7 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) (core.WorkerInfo, error) {
 func (c *HTTPClient) sendStopToWorker(p PlanAction) (core.WorkerInfo, error) {
 	if p.Worker.NodeID.NodeIDToString() == "" {
 		err := fmt.Errorf("worker %v has empty NodeID, cannot stop task %+v", p.Worker.NodeID, p.Task)
-		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] %v\n"+generic_utils.Reset, err)
 		return core.WorkerInfo{}, err
 	}
 
@@ -173,40 +173,40 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) (core.WorkerInfo, error) {
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to marshal StopTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to marshal StopTaskRequest for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(p.Worker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, p.Worker.NodeID, err)
 		return core.WorkerInfo{}, err
 	}
 	url := fmt.Sprintf("%s/worker/stop_task", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[leader-client] sending stop_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] sending stop_task to %s for task %+v\n"+generic_utils.Reset, url, p.Task)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for stop task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] http POST %s failed for stop task %+v: %v\n"+generic_utils.Reset, url, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 	defer resp.Body.Close()
 
 	var respBody core.StopTaskResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to decode StopTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to decode StopTaskResponse for %+v: %v\n"+generic_utils.Reset, p.Task, err)
 		return core.WorkerInfo{}, err
 	}
 
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("stop_task on %s returned %s for task %+v: %s",
 			p.Worker.NodeID.NodeIDToString(), resp.Status, p.Task, respBody.Err)
-		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] %v\n"+generic_utils.Reset, err)
 		return core.WorkerInfo{}, err
 	}
 
-	log.Printf(generic_utils.Pink+"[leader-client] successfully stopped task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] successfully stopped task %+v on worker %v\n"+generic_utils.Reset, p.Task, p.Worker.NodeID)
 	return respBody.WorkerInfo, nil
 }
 
@@ -216,44 +216,44 @@ func (c *HTTPClient) KillTaskOnWorker(worker core.WorkerInfo, taskID core.TaskID
 	}
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to marshal KillTaskRequest for %+v: %v\n"+generic_utils.Reset, taskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to marshal KillTaskRequest for %+v: %v\n"+generic_utils.Reset, taskID, err)
 		return core.KilledTaskResponse{}, err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(worker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, worker.NodeID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, worker.NodeID, err)
 		return core.KilledTaskResponse{}, err
 	}
 	url := fmt.Sprintf("%s/worker/kill_task", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[leader-client] sending kill_task to %s for task %+v\n"+generic_utils.Reset, url, taskID)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] sending kill_task to %s for task %+v\n"+generic_utils.Reset, url, taskID)
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for kill task %+v: %v\n"+generic_utils.Reset, url, taskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] http POST %s failed for kill task %+v: %v\n"+generic_utils.Reset, url, taskID, err)
 		return core.KilledTaskResponse{}, err
 	}
 	defer resp.Body.Close()
 
 	var respBody core.KilledTaskResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[leader-client] failed to decode KilledTaskResponse for %+v: %v\n"+generic_utils.Reset, taskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to decode KilledTaskResponse for %+v: %v\n"+generic_utils.Reset, taskID, err)
 		return core.KilledTaskResponse{}, err
 	}
 
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("kill_task on %s returned %s for task %+v: %s",
 			worker.NodeID.NodeIDToString(), resp.Status, taskID, respBody.Err)
-		log.Printf(generic_utils.Red+"[leader-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] %v\n"+generic_utils.Reset, err)
 		return core.KilledTaskResponse{}, err
 	}
 
-	log.Printf(generic_utils.Pink+"[leader-client] successfully killed task %+v on worker %v\n"+generic_utils.Reset, taskID, worker.NodeID)
+	log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] successfully killed task %+v on worker %v\n"+generic_utils.Reset, taskID, worker.NodeID)
 	return respBody, nil
 }
 
 func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
-	log.Printf(generic_utils.Yellow + "[leader-client] broadcasting updated task map to all workers\n" + generic_utils.Reset)
+	log.Printf(generic_utils.Yellow + "[rainstorm-leader-http-client] broadcasting updated task map to all workers\n" + generic_utils.Reset)
 	for _, worker := range workers {
 		// Send to each worker in separate goroutine
 		go func(w core.WorkerInfo) {
@@ -264,29 +264,29 @@ func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int
 
 			body, err := json.Marshal(&req)
 			if err != nil {
-				log.Printf(generic_utils.Red+"[leader-client] failed to marshal task map for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to marshal task map for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
 				return
 			}
 
 			workerEndpoint, err := http_utils.ResolveReplicaEndpoint(w.NodeID, c.Config)
 			if err != nil {
-				log.Printf(generic_utils.Red+"[leader-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
+				log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)
 				return
 			}
 
 			url := fmt.Sprintf("%s/worker/task_map", workerEndpoint)
 			url = http_utils.EnsureHTTPBase(url)
-			log.Printf(generic_utils.Pink+"[leader-client] sending task_map to %s\n"+generic_utils.Reset, url)
+			log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] sending task_map to %s\n"+generic_utils.Reset, url)
 
 			resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 			if err != nil {
-				log.Printf(generic_utils.Red+"[leader-client] http POST %s failed for worker %v: %v\n"+generic_utils.Reset, url, w.NodeID, err)
+				log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] http POST %s failed for worker %v: %v\n"+generic_utils.Reset, url, w.NodeID, err)
 				return
 			}
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
-				log.Printf(generic_utils.Red+"[leader-client] task_map request to %s returned %s for worker %v\n"+generic_utils.Reset,
+				log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] task_map request to %s returned %s for worker %v\n"+generic_utils.Reset,
 					workerEndpoint, resp.Status, w.NodeID)
 			}
 		}(worker)
@@ -303,12 +303,12 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal TaskFailedRequest: %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to marshal TaskFailedRequest: %v\n"+generic_utils.Reset, err)
 		return
 	}
 
 	if c.Config.Introducer == "" {
-		log.Printf(generic_utils.Red+"[worker-agent-client] leaderAddr is empty, cannot notify failure for %+v\n"+generic_utils.Reset, taskID)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] leaderAddr is empty, cannot notify failure for %+v\n"+generic_utils.Reset, taskID)
 		return
 	}
 
@@ -316,7 +316,7 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 	// We get a domain name and not an IP address here.
 	introducerCName := strings.Split(c.Config.Introducer, ":")[0]
 	if introducerCName == "" {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
 		return
 	}
 
@@ -324,17 +324,17 @@ func (c *HTTPClient) NotifyLeaderTaskFailed(taskID core.TaskID, workerInfo core.
 
 	url := fmt.Sprintf("%s/leader/task_failed", leaderEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[worker-agent-client] sending task_failed to %s for task %+v\n"+generic_utils.Reset, url, taskID)
+	log.Printf(generic_utils.Pink+"[rainstorm-worker-agent-http-client] sending task_failed to %s for task %+v\n"+generic_utils.Reset, url, taskID)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for task_failed %+v: %v\n"+generic_utils.Reset, url, taskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] http POST %s failed for task_failed %+v: %v\n"+generic_utils.Reset, url, taskID, err)
 		return
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Printf(generic_utils.Red+"[worker-agent-client] task_failed request to %s returned %s for task %+v\n"+generic_utils.Reset,
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] task_failed request to %s returned %s for task %+v\n"+generic_utils.Reset,
 			leaderEndpoint, resp.Status, taskID)
 	}
 }
@@ -348,24 +348,24 @@ func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, 
 
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal DeliverTupleRequest for task %+v: %v\n"+generic_utils.Reset, forTaskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to marshal DeliverTupleRequest for task %+v: %v\n"+generic_utils.Reset, forTaskID, err)
 		return err
 	}
 
 	workerEndpoint, err := http_utils.ResolveReplicaEndpoint(toWorker.NodeID, c.Config)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
 		return err
 	}
 
 	url := fmt.Sprintf("%s/worker/deliver_tuple", workerEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[worker-agent-client] sending deliver_tuple to %s for task %+v\n"+generic_utils.Reset, url, forTaskID)
+	log.Printf(generic_utils.Pink+"[rainstorm-worker-agent-http-client] sending deliver_tuple to %s for task %+v\n"+generic_utils.Reset, url, forTaskID)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for deliver_tuple %+v: %v\n"+generic_utils.Reset, url, forTaskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] http POST %s failed for deliver_tuple %+v: %v\n"+generic_utils.Reset, url, forTaskID, err)
 		return err
 	}
 	defer resp.Body.Close()
@@ -373,16 +373,16 @@ func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, 
 	// If we receive an error in the response, log it but don't cause any side effects.
 	var respBody core.DeliverTupleResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to decode DeliverTupleResponse for %+v: %v\n"+generic_utils.Reset, forTaskID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to decode DeliverTupleResponse for %+v: %v\n"+generic_utils.Reset, forTaskID, err)
 		return err
 	}
 	if resp.StatusCode != http.StatusOK || !respBody.OK {
 		err := fmt.Errorf("deliver_tuple on %s returned %s for task %+v: %s",
 			toWorker.NodeID.NodeIDToString(), resp.Status, forTaskID, respBody.Err)
-		log.Printf(generic_utils.Red+"[worker-agent-client] %v\n"+generic_utils.Reset, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] %v\n"+generic_utils.Reset, err)
 		return err
 	}
-	log.Printf(generic_utils.Pink+"[worker-agent-client] successfully delivered tuple for task %+v to worker %v\n"+generic_utils.Reset, forTaskID, toWorker.NodeID)
+	log.Printf(generic_utils.Pink+"[rainstorm-worker-agent-http-client] successfully delivered tuple for task %+v to worker %v\n"+generic_utils.Reset, forTaskID, toWorker.NodeID)
 	return nil
 }
 
@@ -392,7 +392,7 @@ func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID
 	}
 	body, err := json.Marshal(&req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] failed to marshal TupleAckRequest for tupleID %+v: %v\n"+generic_utils.Reset, tupleID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to marshal TupleAckRequest for tupleID %+v: %v\n"+generic_utils.Reset, tupleID, err)
 		return err
 	}
 
@@ -400,7 +400,7 @@ func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID
 	if !ackForSource && toWorker.NodeID.NodeIDToString() != "" {
 		destinationEndpoint, err = http_utils.ResolveReplicaEndpoint(toWorker.NodeID, c.Config)
 		if err != nil {
-			log.Printf(generic_utils.Red+"[worker-agent-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
+			log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to resolve endpoint for worker %v: %v\n"+generic_utils.Reset, toWorker.NodeID, err)
 			return err
 		}
 	} else {
@@ -410,7 +410,7 @@ func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID
 		}
 		introducerCName := strings.Split(c.Config.Introducer, ":")[0]
 		if introducerCName == "" {
-			log.Printf(generic_utils.Red+"[worker-agent-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
+			log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] failed to split Introducer address %s: %v\n"+generic_utils.Reset, c.Config.Introducer, err)
 			return fmt.Errorf("failed to split Introducer address %s: %w", c.Config.Introducer, err)
 		}
 
@@ -419,17 +419,17 @@ func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID
 
 	url := fmt.Sprintf("%s/worker/tuple_ack", destinationEndpoint)
 	url = http_utils.EnsureHTTPBase(url)
-	log.Printf(generic_utils.Pink+"[worker-agent-client] sending tuple_ack to %s for tupleID %+v\n"+generic_utils.Reset, url, tupleID)
+	log.Printf(generic_utils.Pink+"[rainstorm-worker-agent-http-client] sending tuple_ack to %s for tupleID %+v\n"+generic_utils.Reset, url, tupleID)
 
 	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[worker-agent-client] http POST %s failed for tuple_ack %+v: %v\n"+generic_utils.Reset, url, tupleID, err)
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] http POST %s failed for tuple_ack %+v: %v\n"+generic_utils.Reset, url, tupleID, err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Printf(generic_utils.Red+"[worker-agent-client] tuple_ack request to %s returned %s for tupleID %+v\n"+generic_utils.Reset,
+		log.Printf(generic_utils.Red+"[rainstorm-worker-agent-http-client] tuple_ack request to %s returned %s for tupleID %+v\n"+generic_utils.Reset,
 			destinationEndpoint, resp.Status, tupleID)
 	}
 	return nil
@@ -442,7 +442,7 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return nil, fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
@@ -451,19 +451,19 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&create_local_file=false&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
 
-	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing GET %s\n"+generic_utils.Reset, u)
+	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Issuing GET %s\n"+generic_utils.Reset, u)
 
 	// 3) issue GET
 	resp, err := c.httpClient.Get(u)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] http GET %s failed: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] http GET %s failed: %v\n"+generic_utils.Reset, u, err)
 		return nil, fmt.Errorf("http GET %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for GET %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] server returned error for GET %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return nil, fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -488,7 +488,7 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 		ManifestErrors []string   `json:"manifest_errors,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for GET %s: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] decode response failed for GET %s: %v\n"+generic_utils.Reset, u, err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
@@ -519,7 +519,7 @@ func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
@@ -527,19 +527,19 @@ func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []
 	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
 	u := fmt.Sprintf("%s/v1/user/create_with_data?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
-	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing POST %s\n"+generic_utils.Reset, u)
+	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Issuing POST %s\n"+generic_utils.Reset, u)
 
 	// 3) issue POST
 	resp, err := c.httpClient.Post(u, "application/octet-stream", bytes.NewReader(content))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("http POST %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -556,21 +556,21 @@ func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []
 		Received []reply `json:"received"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("decode response: %w", err)
 	}
 
 	// 5) Print result summary
-	fmt.Printf("Created %q (min_replies=%d)\n", hyDFSFileName, out.Quorum)
+	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Created %q (min_replies=%d)\n"+generic_utils.Reset, hyDFSFileName, out.Quorum)
 	for i, r := range out.Received {
 		if r.Result != nil {
 			res := r.Result
-			fmt.Printf("  [%d] %-20s status=%d self=%v\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self)
-			fmt.Printf("       file_token=%s version=%d bytes=%d\n", res.FileToken, res.Version, res.Bytes)
-			fmt.Printf("       op_id=%s ts=%s client=%s seq=%d\n",
+			log.Printf(generic_utils.Pink+"[rainstorm-http-client]  [%d] %-20s status=%d self=%v\n"+generic_utils.Reset, i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self)
+			log.Printf(generic_utils.Pink+"[rainstorm-http-client]       file_token=%s version=%d bytes=%d\n"+generic_utils.Reset, res.FileToken, res.Version, res.Bytes)
+			log.Printf(generic_utils.Pink+"[rainstorm-http-client]       op_id=%s ts=%s client=%s seq=%d\n"+generic_utils.Reset,
 				res.OpID, res.Timestamp.Format(time.RFC3339Nano), res.ClientID, res.ClientSeq)
 		} else {
-			fmt.Printf("  [%d] %-20s status=%d self=%v err=%s\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self, r.Err)
+			log.Printf(generic_utils.Red+"[rainstorm-http-client]  [%d] %-20s status=%d self=%v err=%s\n"+generic_utils.Reset, i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self, r.Err)
 		}
 	}
 	return nil
@@ -581,7 +581,7 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
@@ -589,26 +589,26 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
 	u := fmt.Sprintf("%s/v1/user/append?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
-	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing PUT %s\n"+generic_utils.Reset, u)
+	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Issuing PUT %s\n"+generic_utils.Reset, u)
 
 	// 3) issue POST
 	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(content))
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] create http POST %s request failed: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] create http POST %s request failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("create http POST %s request failed: %w", u, err)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("http POST %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -625,7 +625,7 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 		Received []reply `json:"received"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
+		log.Printf(generic_utils.Red+"[rainstorm-http-client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("decode response: %w", err)
 	}
 

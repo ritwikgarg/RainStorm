@@ -1179,16 +1179,13 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	createLocalFile := q.Get("create_local_file")
 	minStr := q.Get("min_replies")
 
-	log.Printf("\n\n [hydfs_http_server] Handle User GET called with HyDFSfileName:", HyDFSfileName, "localFileName:", localFileName, "minStr:", minStr, "createLocalFile:", createLocalFile)
+	log.Print("\n\n [hydfs_http_server] Handle User GET called with HyDFSfileName:", HyDFSfileName, "localFileName:", localFileName, "minStr:", minStr, "createLocalFile:", createLocalFile)
 
-	if HyDFSfileName == "" || localFileName == "" {
-		http.Error(w, "hydfs_file_name and local_file_name required", http.StatusBadRequest)
-		return
-	}
-
-	if createLocalFile != "true" && createLocalFile != "false" && createLocalFile != "" {
-		http.Error(w, "create_local_file must be 'true' or 'false' if provided", http.StatusBadRequest)
-		return
+	if !(createLocalFile == "false") {
+		if HyDFSfileName == "" || localFileName == "" {
+			http.Error(w, "hydfs_file_name and local_file_name required", http.StatusBadRequest)
+			return
+		}
 	}
 
 	// Discover replicas
@@ -1404,9 +1401,7 @@ func (s *HTTPServer) handleReplicaCreateWithData(w http.ResponseWriter, r *http.
 	seqStr := q.Get("seq")
 	tsStr := q.Get("ts_ns")
 
-	log.Println("\n\n [hydfs_http_server] Handle Replica CREATE called with HyDFSfileName:", HyDFSFileName)
-
-	log.Println("[hydfs_http_server] handleReplicaCreateWithData called with HyDFSFileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
+	log.Println("\n\n[hydfs_http_server] handleReplicaCreateWithData called with HyDFSFileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
 
 	if HyDFSFileName == "" || clientID == "" || seqStr == "" || tsStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, client_id, seq, ts_ns required", http.StatusBadRequest)

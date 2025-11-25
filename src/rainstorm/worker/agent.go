@@ -34,13 +34,14 @@ type Agent struct {
 // NewAgent constructs an Agent with a leader address and self WorkerInfo.
 func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPClient, config config.Config) *Agent {
 	a := &Agent{
-		tasks:          make(map[core.TaskID]*TaskRuntime),
-		taskMap:        make(map[int]map[int]core.WorkerInfo),
-		taskMapVersion: atomic.Int64{}, // initializes to 0
-		leaderAddr:     leaderAddr,
-		self:           self,
-		httpClient:     httpClient,
-		Config:         config,
+		tasks:            make(map[core.TaskID]*TaskRuntime),
+		taskMap:          make(map[int]map[int]core.WorkerInfo),
+		taskMapVersion:   atomic.Int64{}, // initializes to 0
+		leaderAddr:       leaderAddr,
+		self:             self,
+		ExactlyOnceState: make(map[core.TaskID]*TaskExactlyOnceState),
+		httpClient:       httpClient,
+		Config:           config,
 	}
 
 	a.Handlers = server.Handlers{
@@ -70,8 +71,10 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	// EO: init per-task exactly-once state by reading HyDFS log.
 	tes := NewTaskExactlyOnceState(a.httpClient)
 	tes.Init(req.HyDFSLogFileName, req.JobID)
+	log.Printf(generic_utils.Pink+"[worker-agent] initialized exactly-once state for task %+v\n"+generic_utils.Reset, req.TaskID)
 	a.ExactlyOnceState[req.TaskID] = tes
-
+	log.Printf("[worker-agent] EO state for task %+v: Seen=%d Pending=%d LastSeqNoProduced=%d LastSeqNoAcked=%d\n",
+		req.TaskID, len(tes.Seen), len(tes.Pending), tes.LastSeqNoProduced, tes.LastSeqNoProduced)
 	startFromSeqNumber := int64(tes.NextSeq())
 	//log the starting seq number for this task
 	log.Printf("[worker-agent] starting task %+v with next outbound seq number: %d\n", req.TaskID, startFromSeqNumber)
