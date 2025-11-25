@@ -37,7 +37,7 @@ var logger *log.Logger
 // which stores a aggregate by key it received in the Tuple.
 func init() {
 	// Log file path using current timestamp
-	filename := fmt.Sprintf("grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
+	filename := fmt.Sprintf("aggregate-wrapper-%s.log", time.Now().Format("20060102-150405"))
 	f, err := os.OpenFile(filename,
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 
@@ -48,7 +48,7 @@ func init() {
 		return
 	}
 
-	logger = log.New(f, "[grep-wrapper] ", log.LstdFlags)
+	logger = log.New(f, "[aggregate-wrapper] ", log.LstdFlags)
 }
 
 func main() {
@@ -72,14 +72,12 @@ func main() {
 		// -------- 1. Parse input tuple --------
 
 		var t Tuple
-
-
 		if err := json.Unmarshal([]byte(line), &t); err != nil {
 			logger.Println("Failed to parse input tuple:", err)
 			continue
 		}
 
-		logger.Println("Input tuple:", t)
+		logger.Println("Decoded tuple:", t)
 
 		// -------- 2. Process tuple based on type --------
 
@@ -99,6 +97,20 @@ func main() {
 				}
 				fmt.Println(string(outBytes))
 			}
+
+			out := Tuple{
+					ID:    t.ID,
+					Type:  EOS,
+					Key:   "",
+					Value: "",
+				}
+			outBytes, err := json.Marshal(out)
+			if err != nil {
+				logger.Println("Failed to marshal output tuple:", err)
+				continue
+			}
+			fmt.Println(string(outBytes))
+			logger.Println("Emitted EOS tuple, terminating.")
 		} else if t.Type == Data {
 			// Aggregate counts
 			counts[t.Key]++

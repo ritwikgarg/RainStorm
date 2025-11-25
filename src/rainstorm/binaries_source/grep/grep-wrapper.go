@@ -81,50 +81,67 @@ func main() {
 
 		logger.Println("Decoded tuple:", t)
 
-        logger.Println("t.Value:", t.Value)
+		if t.Type == EOS {
+			out := Tuple{
+				ID:    t.ID,
+				Type:  EOS,
+				Key:   "",
+				Value: "",
+			}
+			outBytes, err := json.Marshal(out)
+			if err != nil {
+				logger.Println("Failed to marshal output tuple:", err)
+				continue
+			}
+			fmt.Println(string(outBytes))
+			logger.Println("Emitted EOS tuple, terminating.")
+		} else {
 
-		csvLine := string(t.Value)
-		logger.Println("csvLine:", csvLine)
+			logger.Println("t.Value:", t.Value)
 
-		// -------- 2. Perform grep on FULL CSV line --------
-		if !strings.Contains(csvLine, pattern) {
-			continue
+			csvLine := string(t.Value)
+			logger.Println("csvLine:", csvLine)
+
+			// -------- 2. Perform grep on FULL CSV line --------
+			if !strings.Contains(csvLine, pattern) {
+				continue
+			}
+
+			// -------- 3. Parse CSV --------
+			r := csv.NewReader(strings.NewReader(csvLine))
+			record, err := r.Read()
+			if err != nil {
+				logger.Println("CSV parse failed:", err)
+				continue
+			}
+
+			if colIndex < 0 || colIndex >= len(record) {
+				logger.Println("Column index out of bounds:", colIndex)
+				continue
+			}
+
+			colValue := record[colIndex]
+
+			// -------- 4. Build output tuple --------
+			out := Tuple{
+				ID:    t.ID,
+				Type:  t.Type,
+				Key:   colValue,
+				Value: csvLine,
+			}
+
+			logger.Println("Built output tuple (before Marshal):", out)
+
+			// -------- 5. Emit JSON to stdout --------
+			b, err := json.Marshal(out)
+			if err != nil {
+				logger.Println("Failed to marshal output tuple:", err)
+				continue
+			}
+
+			fmt.Println(string(b))
+			logger.Println("Emitted tuple (b):", b)
 		}
-
-		// -------- 3. Parse CSV --------
-		r := csv.NewReader(strings.NewReader(csvLine))
-		record, err := r.Read()
-		if err != nil {
-			logger.Println("CSV parse failed:", err)
-			continue
-		}
-
-		if colIndex < 0 || colIndex >= len(record) {
-			logger.Println("Column index out of bounds:", colIndex)
-			continue
-		}
-
-		colValue := record[colIndex]
-
-		// -------- 4. Build output tuple --------
-		out := Tuple{
-			ID:    t.ID,
-			Type:  t.Type,
-			Key:   colValue,
-			Value: csvLine,
-		}
-
-        logger.Println("Built output tuple (before Marshal):", out)
-
-		// -------- 5. Emit JSON to stdout --------
-		b, err := json.Marshal(out)
-		if err != nil {
-			logger.Println("Failed to marshal output tuple:", err)
-			continue
-		}
-
-		fmt.Println(string(b))
-		logger.Println("Emitted tuple (b):", b)
 	}
 
 	logger.Println("Scanner ended, exiting program.")
