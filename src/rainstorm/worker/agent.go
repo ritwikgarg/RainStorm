@@ -173,7 +173,7 @@ func (a *Agent) KillTask(t core.KillTaskRequest) (core.WorkerInfo, error) {
 	log.Printf(generic_utils.Blue+"[worker-agent] KillTask: requested kill for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
 	return response, nil
 }
-	
+
 // HandleTaskMapUpdate processes a new task map from the leader.
 func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 	a.mu.Lock()
@@ -310,9 +310,9 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 
 	if !lastStage {
 		// Log the output tuple to local log
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v to stage: %d, task: %d at: %d\n", from, t, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n", from, t.ID, t.Key, t.Value, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
 	} else {
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: %+v at last stage at: %d\n", from, t, time.Now().Unix())
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q at last stage at: %d\n", from, t.ID, t.Key, t.Value, time.Now().Unix())
 	}
 
 	// Update the tuple's ID to mark current stage and task as the producer

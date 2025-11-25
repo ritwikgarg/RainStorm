@@ -589,7 +589,7 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
 	u := fmt.Sprintf("%s/v1/user/append?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
-	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Issuing PUT %s\n"+generic_utils.Reset, u)
+	log.Printf(generic_utils.Pink+"[rainstorm-http-client] Issuing POST %s\n"+generic_utils.Reset, u)
 
 	// 3) issue POST
 	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(content))

@@ -989,7 +989,7 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 	localFileName := q.Get("local_file_name")
 	minStr := q.Get("min_replies")
 
-	log.Println("\n\n [hydfs_http_server] Handle User APPEND called with HyDFSfileName:", HyDFSFileName, "minStr:", minStr)
+	log.Println("[hydfs_http_server] Handle User APPEND called with HyDFSfileName:", HyDFSFileName, "minStr:", minStr)
 
 	if HyDFSFileName == "" || minStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, min_replies required", http.StatusBadRequest)

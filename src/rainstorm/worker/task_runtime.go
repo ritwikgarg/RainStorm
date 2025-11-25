@@ -156,7 +156,10 @@ func (tr *TaskRuntime) stdoutReaderLoop() {
 			continue
 		}
 
-		log.Printf("[task-runtime] received output tuple from task %v: %+v", tr.req.TaskID, out)
+		log.Printf(
+			"[task-runtime] received output tuple from task %v: ID=%+v Key=%q Value=%q",
+			tr.req.TaskID, out.ID, out.Key, out.Value,
+		)
 
 		// Increment sequence number
 		seqNum := tr.SequenceNumber.Add(1)

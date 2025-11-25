@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	nodeid "rainstorm-g33/membership/node"
 )
 
@@ -59,10 +58,6 @@ func (id TupleID) ToTaskID() TaskID {
 		TaskIndex: id.TaskIndex,
 	}
 	return taskID
-}
-
-func (t Tuple) String() string {
-	return fmt.Sprintf("Tuple{ID: %+v, Key: %q, ValueLen: %d}", t.ID, t.Key, len(t.Value))
 }
 
 // StageConfig describes one stage in the job (operator binary + args).
