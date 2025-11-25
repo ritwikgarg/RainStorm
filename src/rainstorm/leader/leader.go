@@ -820,6 +820,7 @@ func (l *Leader) buildPlan(
 				Worker: oldW,
 				Task:   t,
 				Action: client.ActionStop,
+				JobID:  l.CurrentJobID,
 				// Operator/Args/LogPath not needed for stop
 			})
 
@@ -832,6 +833,7 @@ func (l *Leader) buildPlan(
 				Operator:         op,
 				Args:             args,
 				HyDFSLogFileName: hyDFSLogFileName,
+				JobID:            l.CurrentJobID,
 			})
 
 		case oldOK && newOK && oldW.NodeID != newW.NodeID:
@@ -848,6 +850,7 @@ func (l *Leader) buildPlan(
 						Operator:         op,
 						Args:             args,
 						HyDFSLogFileName: hyDFSLogFileName,
+						JobID:            l.CurrentJobID,
 					},
 				)
 			} else {
@@ -856,6 +859,7 @@ func (l *Leader) buildPlan(
 						Worker: oldW,
 						Task:   t,
 						Action: client.ActionStop,
+						JobID:  l.CurrentJobID,
 					},
 					client.PlanAction{
 						Worker:           newW,
@@ -864,6 +868,7 @@ func (l *Leader) buildPlan(
 						Operator:         op,
 						Args:             args,
 						HyDFSLogFileName: hyDFSLogFileName,
+						JobID:            l.CurrentJobID,
 					},
 				)
 			}
@@ -893,6 +898,7 @@ func (l *Leader) CallRPCs(
 		log.Printf("  Worker: %s\n", generic_utils.ResolveDNSFromIP(action.Worker.NodeID.NodeIDToString()))
 		log.Printf("  Task: %+v\n", action.Task)
 		log.Printf("  Action: %v\n", action.Action)
+		log.Printf("  JobID: %s\n", action.JobID)
 		if action.Action == client.ActionStart {
 			log.Printf("  Operator: %s\n", action.Operator)
 			log.Printf("  Args: %v\n", action.Args)

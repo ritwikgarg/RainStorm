@@ -73,7 +73,7 @@ func NewServer(addr string, h Handlers) *HTTPServer {
 
 // Start runs the HTTP server in a blocking fashion.
 func (s *HTTPServer) Start() error {
-	log.Printf("[http_server] listening on %s\n", s.httpServer.Addr)
+	log.Printf("[rainstorm_http_server] listening on %s\n", s.httpServer.Addr)
 	return s.httpServer.ListenAndServe()
 }
 
@@ -96,7 +96,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received start_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received start_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStart == nil {
 		http.Error(w, "no start handler configured", http.StatusInternalServerError)
@@ -119,7 +119,7 @@ func (s *HTTPServer) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled start_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled start_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -141,7 +141,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received stop_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received stop_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStop == nil {
 		http.Error(w, "no stop handler configured", http.StatusInternalServerError)
@@ -164,7 +164,7 @@ func (s *HTTPServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled stop_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled stop_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to leader
 	w.Header().Set("Content-Type", "application/json")
@@ -185,7 +185,7 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received task_failed request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received task_failed request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnTaskFailed == nil {
 		http.Error(w, "no task_failed handler configured", http.StatusInternalServerError)
@@ -197,7 +197,7 @@ func (s *HTTPServer) handleTaskFailed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled task_failed for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -216,9 +216,9 @@ func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan + "[http_server] received task_map update request:\n\n" + generic_utils.Reset)
+	log.Printf(generic_utils.Cyan + "[rainstorm_http_server] received task_map update request:\n\n" + generic_utils.Reset)
 	for stage, tasks := range req.TaskMap {
-		log.Printf("[http_server] stage %d:\n", stage)
+		log.Printf("[rainstorm_http_server] stage %d:\n", stage)
 		for taskID, workerInfo := range tasks {
 			log.Printf("  Task: %d, Worker: %s\n", taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()))
 		}
@@ -234,7 +234,7 @@ func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled task_map update (version %d)\n\n"+generic_utils.Reset, req.TaskMapVersion)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled task_map update (version %d)\n\n"+generic_utils.Reset, req.TaskMapVersion)
 
 	w.WriteHeader(http.StatusOK)
 }
@@ -252,7 +252,7 @@ func (s *HTTPServer) handleStartRainstorm(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received start_rainstorm request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received start_rainstorm request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnStartRainstorm == nil {
 		http.Error(w, "no start_rainstorm handler configured", http.StatusInternalServerError)
@@ -272,7 +272,7 @@ func (s *HTTPServer) handleStartRainstorm(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	log.Printf(generic_utils.Cyan + "[http_server] handled start_rainstorm request\n\n" + generic_utils.Reset)
+	log.Printf(generic_utils.Cyan + "[rainstorm_http_server] handled start_rainstorm request\n\n" + generic_utils.Reset)
 }
 
 func (s *HTTPServer) handleKillTaskFromUser(w http.ResponseWriter, r *http.Request) {
@@ -289,7 +289,7 @@ func (s *HTTPServer) handleKillTaskFromUser(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnKillTaskFromUser == nil {
 		http.Error(w, "no kill_task handler configured", http.StatusInternalServerError)
@@ -312,7 +312,7 @@ func (s *HTTPServer) handleKillTaskFromUser(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req)
 }
 
 func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +329,7 @@ func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received kill_task request: %+v\n\n"+generic_utils.Reset, req)
 	if s.handlers.OnKill == nil {
 		http.Error(w, "no kill handler configured", http.StatusInternalServerError)
 		return
@@ -355,7 +355,7 @@ func (s *HTTPServer) handleKillTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
 		return
 	}
-	log.Printf(generic_utils.Cyan+"[http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled kill_task for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 }
 
 func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
@@ -383,7 +383,7 @@ func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled get_task_map request (version %d)\n\n"+generic_utils.Reset, taskMapPayload.TaskMapVersion)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled get_task_map request (version %d)\n\n"+generic_utils.Reset, taskMapPayload.TaskMapVersion)
 }
 
 // ------------- Tuple processing handler -------------
@@ -400,7 +400,7 @@ func (s *HTTPServer) handleDeliverTuple(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received deliver_tuple request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received deliver_tuple request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnReceiveTuple == nil {
 		http.Error(w, "no deliver_tuple handler configured", http.StatusInternalServerError)
@@ -422,7 +422,7 @@ func (s *HTTPServer) handleDeliverTuple(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled deliver_tuple for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled deliver_tuple for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
 	// Send the response to sender
 	w.Header().Set("Content-Type", "application/json")
@@ -442,7 +442,7 @@ func (s *HTTPServer) handleTupleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Log request
-	log.Printf(generic_utils.Cyan+"[http_server] received tuple_ack request: %+v\n\n"+generic_utils.Reset, req)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received tuple_ack request: %+v\n\n"+generic_utils.Reset, req)
 
 	if s.handlers.OnTupleAck == nil {
 		http.Error(w, "no tuple_ack handler configured", http.StatusInternalServerError)
@@ -454,7 +454,7 @@ func (s *HTTPServer) handleTupleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf(generic_utils.Cyan+"[http_server] handled tuple_ack for tuple %+v\n\n"+generic_utils.Reset, req.TupleID)
+	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled tuple_ack for tuple %+v\n\n"+generic_utils.Reset, req.TupleID)
 
 	w.WriteHeader(http.StatusOK)
 }

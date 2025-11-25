@@ -442,6 +442,7 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return nil, fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
@@ -450,17 +451,19 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&create_local_file=false&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
 
-	log.Printf("Issuing GET %s\n", u)
+	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing GET %s\n"+generic_utils.Reset, u)
 
 	// 3) issue GET
 	resp, err := c.httpClient.Get(u)
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] http GET %s failed: %v\n"+generic_utils.Reset, u, err)
 		return nil, fmt.Errorf("http GET %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for GET %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return nil, fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -485,6 +488,7 @@ func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
 		ManifestErrors []string   `json:"manifest_errors,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for GET %s: %v\n"+generic_utils.Reset, u, err)
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
@@ -515,24 +519,27 @@ func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
 	// 2) build request URL
 	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
-	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&min_replies=%d",
+	u := fmt.Sprintf("%s/v1/user/create_with_data?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
-	log.Printf("Issuing POST %s\n", u)
+	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing POST %s\n"+generic_utils.Reset, u)
 
 	// 3) issue POST
 	resp, err := c.httpClient.Post(u, "application/octet-stream", bytes.NewReader(content))
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("http POST %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -549,6 +556,7 @@ func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []
 		Received []reply `json:"received"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("decode response: %w", err)
 	}
 
@@ -573,30 +581,34 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 	level := "quorum"
 	minReplies, err := c.minRepliesFor(level)
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] invalid consistency level %q: %v\n"+generic_utils.Reset, level, err)
 		return fmt.Errorf("invalid consistency level %q: %w", level, err)
 	}
 
 	// 2) build request URL
 	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
-	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&min_replies=%d",
+	u := fmt.Sprintf("%s/v1/user/append?hydfs_file_name=%s&min_replies=%d",
 		base, mustURLEncode(hyDFSFileName), minReplies)
-	log.Printf("Issuing PUT %s\n", u)
+	log.Printf(generic_utils.Pink+"[rainstorm_http_client] Issuing PUT %s\n"+generic_utils.Reset, u)
 
 	// 3) issue POST
 	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(content))
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] create http POST %s request failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("create http POST %s request failed: %w", u, err)
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] http POST %s failed: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("http POST %s failed: %w", u, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] server returned error for POST %s: %s\n"+generic_utils.Reset, u, strings.TrimSpace(string(b)))
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
 	}
 
@@ -613,6 +625,7 @@ func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte
 		Received []reply `json:"received"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_client] decode response failed for POST %s: %v\n"+generic_utils.Reset, u, err)
 		return fmt.Errorf("decode response: %w", err)
 	}
 
