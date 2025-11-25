@@ -195,7 +195,7 @@ func main() {
 		out := Tuple{
 			ID:    t.ID,
 			Key:   colValue,
-			Value: t.Value,
+			Value: csvLine,
 		}
 
         logger.Println("Built output tuple (before Marshal):", out)
