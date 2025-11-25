@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"rainstorm-g33/rainstorm/core"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -82,14 +83,14 @@ func (s *Source) run() {
 
 		// For our apps, source just needs a balanced key for Stage 1 (filter),
 		// which is stateless. We don't care about semantic grouping at source,
-		// only that load is spread reasonably. Using the entire line as key
+		// only that load is spread reasonably. Using the line number as key
 		// gives stable routing per distinct line.
-		key := extractKeyFromCSV(line)
+		value := extractKeyFromCSV(line)
 
 		tuple := core.Tuple{
 			ID:    tupleID,
-			Key:   key,
-			Value: []byte(line),
+			Key:   strconv.Itoa(int(curSeq)),
+			Value: []byte(value),
 		}
 
 		tupleData := core.TupleData{
