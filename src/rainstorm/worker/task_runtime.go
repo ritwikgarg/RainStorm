@@ -41,8 +41,8 @@ type TaskRuntime struct {
 }
 
 // NewTaskRuntime constructs a TaskRuntime but does not start the process yet.
-func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), onOutputTuple func(core.TaskID, core.Tuple, *os.File, int, int, int64), binaryDir string, localLogDir string) *TaskRuntime {
-	return &TaskRuntime{
+func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, bool), onOutputTuple func(core.TaskID, core.Tuple, *os.File, int, int, int64), binaryDir string, localLogDir string, startFromSeqNumber int64) *TaskRuntime {
+	tr := &TaskRuntime{
 		req:                  req,
 		input:                make(chan core.Tuple, 1024),
 		closed:               make(chan struct{}),
@@ -51,6 +51,9 @@ func NewTaskRuntime(req core.StartTaskRequest, onExit func(core.TaskID, error, b
 		binaryDir:            binaryDir,
 		RainstormLocalLogDir: localLogDir,
 	}
+
+	tr.SequenceNumber.Store(startFromSeqNumber)
+	return tr
 }
 
 // Start launches the operator binary as a subprocess and starts the tuple loop.
@@ -91,7 +94,7 @@ func (tr *TaskRuntime) Start() error {
 	env = append(env,
 		fmt.Sprintf("RAINSTORM_STAGE=%d", tr.req.TaskID.Stage),
 		fmt.Sprintf("RAINSTORM_TASK_INDEX=%d", tr.req.TaskID.TaskIndex),
-		fmt.Sprintf("RAINSTORM_LOG_PATH=%s", tr.req.LogPath),
+		fmt.Sprintf("RAINSTORM_HYDFS_LOG_FILE_NAME=%s", tr.req.HyDFSLogFileName),
 	)
 	tr.cmd.Env = env
 

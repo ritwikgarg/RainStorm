@@ -18,15 +18,17 @@ import (
 // Agent owns all local task runtimes on this worker VM.
 // It knows how to start/stop tasks and reports failures to the leader
 type Agent struct {
-	mu             sync.Mutex
-	tasks          map[core.TaskID]*TaskRuntime
-	taskMap        map[int]map[int]core.WorkerInfo // current task map
-	taskMapVersion atomic.Int64                    // current task map version
-	leaderAddr     string                          // domain name for leader HTTP server
-	self           core.WorkerInfo                 // this worker's identity (NodeID, Addr)
-	httpClient     *client.HTTPClient
-	Handlers       server.Handlers
-	Config         config.Config
+	mu               sync.Mutex
+	tasks            map[core.TaskID]*TaskRuntime
+	taskMap          map[int]map[int]core.WorkerInfo // current task map
+	taskMapVersion   atomic.Int64                    // current task map version
+	leaderAddr       string                          // domain name for leader HTTP server
+	self             core.WorkerInfo                 // this worker's identity (NodeID, Addr)
+	ExactlyOnceState map[core.TaskID]*TaskExactlyOnceState
+	CurrentJobID     string
+	httpClient       *client.HTTPClient
+	Handlers         server.Handlers
+	Config           config.Config
 }
 
 // NewAgent constructs an Agent with a leader address and self WorkerInfo.
@@ -63,10 +65,19 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 		_ = tr.Stop()
 	}
 
-	// TODO: Fetch any previous log file from HyDFS for exactly-once processing before starting
+	a.CurrentJobID = req.JobID
+
+	// EO: init per-task exactly-once state by reading HyDFS log.
+	tes := NewTaskExactlyOnceState(a.httpClient)
+	tes.Init(req.HyDFSLogFileName, req.JobID)
+	a.ExactlyOnceState[req.TaskID] = tes
+
+	startFromSeqNumber := int64(tes.NextSeq())
+	//log the starting seq number for this task
+	log.Printf("[worker-agent] starting task %+v with next outbound seq number: %d\n", req.TaskID, startFromSeqNumber)
 
 	// Pass a callback so TaskRuntime can notify us on exit and taskOutput
-	tr := NewTaskRuntime(req, a.handleTaskExit, a.handleTaskOutput, a.Config.RainstormBinaryDir, a.Config.RainstormLocalLogDir)
+	tr := NewTaskRuntime(req, a.handleTaskExit, a.handleTaskOutput, a.Config.RainstormBinaryDir, a.Config.RainstormLocalLogDir, startFromSeqNumber)
 
 	if err := tr.Start(); err != nil {
 		log.Printf(generic_utils.Red+"[worker-agent] failed to start task runtime: %v\n"+generic_utils.Reset, err)
@@ -74,10 +85,16 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	}
 
 	// Create a log file for this task's logs with timestamp
-	logFilePath := fmt.Sprintf("%s/task_%d_%d_%s.log", tr.RainstormLocalLogDir, tr.req.TaskID.Stage, tr.req.TaskID.TaskIndex, time.Now().Format(time.RFC3339Nano))
-	logFile, err := os.Create(logFilePath)
+	localLogFilePath := fmt.Sprintf("%s/task_%d_%d_%s.log",
+		tr.RainstormLocalLogDir,
+		tr.req.TaskID.Stage,
+		tr.req.TaskID.TaskIndex,
+		time.Now().Format(time.RFC3339Nano),
+	)
+
+	logFile, err := os.Create(localLogFilePath)
 	if err != nil {
-		return core.WorkerInfo{}, fmt.Errorf("failed to create log file %s: %w", logFilePath, err)
+		return core.WorkerInfo{}, fmt.Errorf("failed to create log file %s: %w", localLogFilePath, err)
 	}
 	tr.LocalLogFile = logFile
 	log.Printf("[task-runtime] created local log file: %s\n", tr.LocalLogFile.Name())
@@ -85,6 +102,7 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	// Write header to log file
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "Log file created for task: %+v running on PID: %d at: %s\n\n", tr.req.TaskID, tr.ProcessId, time.Now().Format(time.RFC3339))
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] started task: %+v with operator=%s running on PID: %d at: %s\n\n", tr.req.TaskID, tr.req.Operator, tr.ProcessId, time.Now().Format(time.RFC3339))
+
 	a.tasks[req.TaskID] = tr
 
 	// Log success
@@ -102,6 +120,11 @@ func (a *Agent) StopTask(t core.StopTaskRequest) (core.WorkerInfo, error) {
 	a.mu.Lock()
 	tr, ok := a.tasks[t.TaskID]
 	a.mu.Unlock()
+
+	if a.CurrentJobID != t.JobID {
+		log.Printf(generic_utils.Red+"[worker-agent] StopTask: job ID mismatch (current: %s, requested: %s)\n"+generic_utils.Reset, a.CurrentJobID, t.JobID)
+		return core.WorkerInfo{}, nil
+	}
 
 	if !ok {
 		log.Printf(generic_utils.Red+"[worker-agent] StopTask: no such task %+v\n"+generic_utils.Reset, t)
@@ -176,6 +199,8 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 	a.mu.Lock()
 	tr := a.tasks[taskID]
 	delete(a.tasks, taskID)
+	// EO: drop EO state when task exits
+	delete(a.ExactlyOnceState, taskID)
 	a.mu.Unlock()
 
 	if wasStopping {
@@ -201,6 +226,7 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 	a.mu.Lock()
 	tr, ok := a.tasks[req.TaskID]
 	version := a.taskMapVersion.Load()
+	tes := a.ExactlyOnceState[req.TaskID] // EO state for this consumer task
 	a.mu.Unlock()
 
 	if !ok {
@@ -217,7 +243,17 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 		return fmt.Errorf("stale task map version received in tuple. received: %d , current: %d",
 			req.TaskMapVersion, version)
 	}
-	// TODO: duplicate detection for exactly-once
+
+	// EO: duplicate detection for consumer side.
+	if tes != nil {
+		if tes.CheckDuplicateTuple(req.Tuple.ID) {
+			log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping\n",
+				req.Tuple.ID, req.TaskID)
+			return nil
+		}
+		// Log IN record for this tuple.
+		tes.AppendINLog(req.Tuple.ID)
+	}
 
 	if err := tr.Deliver(req.Tuple); err != nil {
 		log.Printf(generic_utils.Red+
@@ -254,6 +290,7 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 	taskMapCopy := a.taskMap // stage -> (taskIdx -> WorkerInfo)
 	version := a.taskMapVersion.Load()
 	self := a.self
+	tes := a.ExactlyOnceState[from] // EO state for this producer task
 	a.mu.Unlock()
 
 	// Pick destination for the output tuple
@@ -288,7 +325,17 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		Value: t.Value,
 	}
 
-	// TODO: 1) Add updated output tuple on HyDFS (IN/OUT logs for exactly-once)
+	// 1) Add updated output tuple on HyDFS (IN/OUT logs for exactly-once)
+	// EO: record OUT + pending for this producer (except maybe at last stage if
+	// you decide to treat sink outputs differently).
+	if tes != nil {
+		tupleData := core.TupleData{
+			Key:   newTuple.Key,
+			Value: newTuple.Value,
+		}
+		tes.MarkTuplePending(newTuple.ID, tupleData)
+		tes.AppendOUTLog(newTuple.ID, tupleData, false)
+	}
 
 	// 2) Send tuple to next stage (if not last stage)
 	if !lastStage {
@@ -312,42 +359,52 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		}
 	}
 
-	// 3) Deliver ACK back to upstream task/source (producer)
-	if !lastStage {
-		if !ok {
-			log.Printf("[agent] cannot find upstream worker for tupleID=%+v", t.ID)
-			return
-		}
-	}
-
-	// Send async ACK
+	// 3) Deliver ACK back to upstream task/source (producer of t.ID).
+	//    That upstream might be source (Stage == -1) or another task.
 	go func() {
 		var upstreamWorker core.WorkerInfo
 		var ackForSource bool
+
 		if t.ID.Stage == -1 {
+			// ACK source on leader side.
 			ackForSource = true
 		} else {
 			ackForSource = false
-			upstreamWorker, ok = taskMapCopy[t.ID.Stage][t.ID.TaskIndex]
+			a.mu.Lock()
+			upstreamStageMap := taskMapCopy[t.ID.Stage]
+			upstreamWorker = upstreamStageMap[t.ID.TaskIndex]
+			a.mu.Unlock()
 		}
+
 		if err := a.httpClient.SendTupleAck(upstreamWorker, t.ID, ackForSource); err != nil {
-			log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v", t.ID, upstreamWorker, err)
+			log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
+				t.ID, upstreamWorker, err)
 		}
 	}()
 }
 
+// HandleTupleAck is invoked when this agent (on some worker) receives an ACK
+// for a tuple that one of its local tasks previously emitted.
 func (a *Agent) HandleTupleAck(req core.TupleAckRequest) error {
+	// The TupleID encodes the producer task that is expecting this ACK.
+	producerTask := req.TupleID.ToTaskID()
+
 	a.mu.Lock()
-	_, ok := a.tasks[req.TupleID.ToTaskID()]
+	tes := a.ExactlyOnceState[producerTask]
 	a.mu.Unlock()
 
-	if !ok {
+	if tes == nil {
 		log.Printf(generic_utils.Red+
-			"[worker-agent] no such task %+v to deliver tuple ACK for %+v\n"+
-			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
-		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
+			"[worker-agent] no EO state for producer task %+v to handle tuple ACK for %+v\n"+
+			generic_utils.Reset, producerTask, req.TupleID)
+		return fmt.Errorf("no EO state for task %+v", producerTask)
 	}
 
-	// TODO: Compare received tupleID with pending ACKs and mark as done for exactly-once
+	// EO: mark as acked and log it.
+	tes.MarkTupleAcked(req.TupleID)
+	tes.AppendACKLog(req.TupleID)
+
+	log.Printf("[worker-agent] handled ACK for tuple %+v at producer task %+v\n",
+		req.TupleID, producerTask)
 	return nil
 }

@@ -48,6 +48,11 @@ type Tuple struct {
 	Value []byte  `json:"value"`
 }
 
+type TupleData struct {
+	Key   string `json:"key"`
+	Value []byte `json:"value"`
+}
+
 func (id TupleID) ToTaskID() TaskID {
 	taskID := TaskID{
 		Stage:     id.Stage,

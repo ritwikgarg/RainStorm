@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/rand"
 	"rainstorm-g33/config"
 	nodeid "rainstorm-g33/membership/node"
 	store "rainstorm-g33/membership/store"
@@ -17,24 +18,26 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Leader is the control-plane component of RainStorm.
 type Leader struct {
-	mu              sync.Mutex
-	workers         map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
-	taskMap         map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
-	taskMapVersion  atomic.Int64                      // increments on every change
-	httpClient      *client.HTTPClient
-	TasksPerStage   map[int]int // No. of tasks per stage, stage index -> no. of tasks
-	source          *Source
-	Handlers        server.Handlers
-	RainstormConfig core.RainstormConfig
-	jobInitialized  bool // has the job been started?
-	cancel          func()
+	mu                     sync.Mutex
+	workers                map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
+	taskMap                map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
+	taskMapVersion         atomic.Int64                      // increments on every change
+	httpClient             *client.HTTPClient
+	TasksPerStage          map[int]int // No. of tasks per stage, stage index -> no. of tasks
+	Source                 *Source
+	SourceExactlyOnceState *SourceExactlyOnceState
+	Handlers               server.Handlers
+	RainstormConfig        core.RainstormConfig
+	CurrentJobID           string // current job ID
+	JobInitialized         bool   // has the job been started?
+	cancel                 func()
 	// NStages        int         // No. of stages in the pipeline
 	// JobConfig      core.JobConfig
-
 }
 
 // NewLeader creates a new Leader.
@@ -89,7 +92,7 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error) {
 
 	l.mu.Lock()
-	if l.jobInitialized {
+	if l.JobInitialized {
 		l.mu.Unlock()
 		log.Println("[leader] StartJob: job already initialized, ignoring")
 		return l.RainstormConfig, nil
@@ -106,14 +109,15 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	}
 	l.RainstormConfig.JobConfig = cfg.JobConfig
 
-	l.jobInitialized = true
+	l.JobInitialized = true
 
 	// oldTaskMap is empty at first job start
 	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
 
 	// Initial assignment based on current workers / config
 	l.InitTasksWithoutLock()
-
+	// Create uuid for current job
+	l.CurrentJobID = NewJobID()
 	workers := l.cloneWorkersWithoutLock()
 	newTaskMap := l.cloneTaskMapWithoutLock()
 	version := l.taskMapVersion.Load()
@@ -125,13 +129,15 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	// Then actually start/stop tasks based on the plan
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
+	l.SourceExactlyOnceState = NewSourceExactlyOnceState(l.CurrentJobID)
+
 	source := NewSource(l,
 		l.RainstormConfig.RainstormSourceDir,
 		l.RainstormConfig.RainstormSourceFileName,
 		l.RainstormConfig.JobConfig.InputRate,
 	)
 
-	l.source = source // store in Leader struct
+	l.Source = source // store in Leader struct
 	source.Start()
 
 	// Log source creation
@@ -226,7 +232,7 @@ func (l *Leader) HandleTaskFailed(req core.TaskFailedRequest) error {
 func (l *Leader) ApplyUpdates(updates []core.TaskUpdate) {
 	l.mu.Lock()
 
-	if !l.jobInitialized {
+	if !l.JobInitialized {
 		log.Println("[leader] ApplyUpdates: job not initialized yet, ignoring updates")
 		l.mu.Unlock()
 		return
@@ -805,7 +811,7 @@ func (l *Leader) buildPlan(
 		}
 		op := sc.Operator
 		args := sc.Args
-		logPath := l.logPathForTask(t)
+		hyDFSLogFileName := l.hyDFSLogFileNameForTask(t)
 
 		switch {
 		case oldOK && !newOK:
@@ -820,12 +826,12 @@ func (l *Leader) buildPlan(
 		case !oldOK && newOK:
 			// Task added: Start on new worker
 			plan = append(plan, client.PlanAction{
-				Worker:   newW,
-				Task:     t,
-				Action:   client.ActionStart,
-				Operator: op,
-				Args:     args,
-				LogPath:  logPath,
+				Worker:           newW,
+				Task:             t,
+				Action:           client.ActionStart,
+				Operator:         op,
+				Args:             args,
+				HyDFSLogFileName: hyDFSLogFileName,
 			})
 
 		case oldOK && newOK && oldW.NodeID != newW.NodeID:
@@ -836,12 +842,12 @@ func (l *Leader) buildPlan(
 					t, generic_utils.ResolveDNSFromIP(oldW.NodeID.NodeIDToString()))
 				plan = append(plan,
 					client.PlanAction{
-						Worker:   newW,
-						Task:     t,
-						Action:   client.ActionStart,
-						Operator: op,
-						Args:     args,
-						LogPath:  logPath,
+						Worker:           newW,
+						Task:             t,
+						Action:           client.ActionStart,
+						Operator:         op,
+						Args:             args,
+						HyDFSLogFileName: hyDFSLogFileName,
 					},
 				)
 			} else {
@@ -852,12 +858,12 @@ func (l *Leader) buildPlan(
 						Action: client.ActionStop,
 					},
 					client.PlanAction{
-						Worker:   newW,
-						Task:     t,
-						Action:   client.ActionStart,
-						Operator: op,
-						Args:     args,
-						LogPath:  logPath,
+						Worker:           newW,
+						Task:             t,
+						Action:           client.ActionStart,
+						Operator:         op,
+						Args:             args,
+						HyDFSLogFileName: hyDFSLogFileName,
 					},
 				)
 			}
@@ -890,7 +896,7 @@ func (l *Leader) CallRPCs(
 		if action.Action == client.ActionStart {
 			log.Printf("  Operator: %s\n", action.Operator)
 			log.Printf("  Args: %v\n", action.Args)
-			log.Printf("  LogPath: %s\n", action.LogPath)
+			log.Printf("  HyDFSLogFileName: %s\n", action.HyDFSLogFileName)
 		}
 		log.Println()
 	}
@@ -989,9 +995,9 @@ func (l *Leader) cloneWorkersWithoutLock() []core.WorkerInfo {
 	return copy
 }
 
-// logPathForTask returns a stable HyDFS log path for this task.
-func (l *Leader) logPathForTask(t core.TaskID) string {
-	return fmt.Sprintf("/rainstorm/logs/stage_%d_task_%d.log", t.Stage, t.TaskIndex)
+// hyDFSLogFileNameForTask returns a stable HyDFS log file name for this task.
+func (l *Leader) hyDFSLogFileNameForTask(t core.TaskID) string {
+	return fmt.Sprintf("stage_%d_task_%d.log", t.Stage, t.TaskIndex)
 }
 
 // ----------------------- Tuple Processing -------------------------------------------
@@ -1023,6 +1029,8 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 	// Check if stage received in ACK is -1 (source tuple)
 	if req.TupleID.Stage == -1 {
 		log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
+		// Compare received tupleID with pending ACKs and mark as done for exactly-once
+		l.SourceExactlyOnceState.MarkAcked(req.TupleID)
 		return nil
 	} else {
 		log.Printf(generic_utils.Red+
@@ -1030,8 +1038,6 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
 		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
 	}
-
-	// TODO: Compare received tupleID with pending ACKs and mark as done for exactly-once
 }
 
 // logSourceOutput records the fact that the Source produced tuple t and
@@ -1047,5 +1053,15 @@ func (l *Leader) logSourceOutput(t core.Tuple, worker core.WorkerInfo, taskID co
 		t.Key,
 		taskID,
 		worker.NodeID.NodeIDToString(),
+	)
+}
+
+func NewJobID() string {
+	now := time.Now().UTC()
+	return fmt.Sprintf(
+		"job-%04d%02d%02dT%02d%02d%02d-%06d",
+		now.Year(), now.Month(), now.Day(),
+		now.Hour(), now.Minute(), now.Second(),
+		rand.Intn(1_000_000),
 	)
 }

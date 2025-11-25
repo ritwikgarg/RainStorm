@@ -5,14 +5,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"rainstorm-g33/config"
+	"rainstorm-g33/hydfs/storage"
 	"rainstorm-g33/rainstorm/core"
 	http_utils "rainstorm-g33/rainstorm/utils"
 	generic_utils "rainstorm-g33/utils"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ActionType is the type of plan action.
@@ -25,12 +29,13 @@ const (
 
 // PlanAction describes one Start/Stop to perform on a worker.
 type PlanAction struct {
-	Worker   core.WorkerInfo
-	Task     core.TaskID
-	Action   ActionType
-	Operator string   // binary name/path to run on worker (for starts)
-	Args     []string // operator args (for starts)
-	LogPath  string   // HyDFS log path (for starts)
+	Worker           core.WorkerInfo
+	Task             core.TaskID
+	Action           ActionType
+	Operator         string   // binary name/path to run on worker (for starts)
+	Args             []string // operator args (for starts)
+	HyDFSLogFileName string   // HyDFS log file name (for starts)
+	JobID            string   // Job ID (for starts)
 }
 
 // HTTPClient wraps an http.Client and knows how to send Start/Stop RPCs.
@@ -78,12 +83,13 @@ func (c *HTTPClient) SendPlan(plan []PlanAction) []ActionResult {
 				updatedWorkerInfo, err = c.sendStopToWorker(step)
 			}
 			updatedAction := PlanAction{
-				Worker:   updatedWorkerInfo,
-				Task:     step.Task,
-				Action:   step.Action,
-				Operator: step.Operator,
-				Args:     step.Args,
-				LogPath:  step.LogPath,
+				Worker:           updatedWorkerInfo,
+				Task:             step.Task,
+				Action:           step.Action,
+				Operator:         step.Operator,
+				Args:             step.Args,
+				HyDFSLogFileName: step.HyDFSLogFileName,
+				JobID:            step.JobID,
 			}
 			result := ActionResult{Action: updatedAction, Err: err}
 			ch <- result
@@ -108,10 +114,11 @@ func (c *HTTPClient) sendStartToWorker(p PlanAction) (core.WorkerInfo, error) {
 	}
 
 	req := core.StartTaskRequest{
-		TaskID:   p.Task,
-		Operator: p.Operator,
-		Args:     p.Args,
-		LogPath:  p.LogPath,
+		TaskID:           p.Task,
+		Operator:         p.Operator,
+		Args:             p.Args,
+		HyDFSLogFileName: p.HyDFSLogFileName,
+		JobID:            p.JobID,
 	}
 
 	body, err := json.Marshal(&req)
@@ -162,7 +169,7 @@ func (c *HTTPClient) sendStopToWorker(p PlanAction) (core.WorkerInfo, error) {
 		return core.WorkerInfo{}, err
 	}
 
-	req := core.StopTaskRequest{TaskID: p.Task}
+	req := core.StopTaskRequest{TaskID: p.Task, JobID: p.JobID}
 
 	body, err := json.Marshal(&req)
 	if err != nil {
@@ -426,4 +433,223 @@ func (c *HTTPClient) SendTupleAck(toWorker core.WorkerInfo, tupleID core.TupleID
 			destinationEndpoint, resp.Status, tupleID)
 	}
 	return nil
+}
+
+// ------------------ HyDFS Log Processing ----------------------------
+func (c *HTTPClient) GetHyDFSFileContent(hyDFSFileName string) ([]byte, error) {
+	// Hit the '/v1/user/files/content?hydfs_file_name=<HyDFSLogFileName>&create_local_file=<false>' endpoint. Don't send a local_file_name param.
+	// 1) derive min_replies from consistency level
+	level := "quorum"
+	minReplies, err := c.minRepliesFor(level)
+	if err != nil {
+		return nil, fmt.Errorf("invalid consistency level %q: %w", level, err)
+	}
+
+	// 2) build request URL
+	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&create_local_file=false&min_replies=%d",
+		base, mustURLEncode(hyDFSFileName), minReplies)
+
+	log.Printf("Issuing GET %s\n", u)
+
+	// 3) issue GET
+	resp, err := c.httpClient.Get(u)
+	if err != nil {
+		return nil, fmt.Errorf("http GET %s failed: %w", u, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// 4) decode server response
+	type manBrief struct {
+		Addr       string    `json:"addr"`
+		Version    uint64    `json:"version"`
+		LastUpdate time.Time `json:"last_update"`
+	}
+
+	var out struct {
+		FileName       string     `json:"file_name"`
+		LocalFileName  string     `json:"local_file_name"`
+		FileID         string     `json:"file_id"`
+		ChosenReplica  string     `json:"chosen_replica"`
+		ChosenVersion  uint64     `json:"chosen_version"`
+		ChosenUpdated  time.Time  `json:"chosen_last_update"`
+		FileContent    []byte     `json:"file_content"`
+		Bytes          int64      `json:"bytes_written"`
+		Quorum         int        `json:"manifest_quorum"`
+		ManifestsUsed  []manBrief `json:"manifests_used"`
+		ManifestErrors []string   `json:"manifest_errors,omitempty"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+
+	// 5) print a tidy summary
+	log.Printf("get %q (min_replies=%d)\n", hyDFSFileName, out.Quorum)
+	log.Printf("  chosen replica: %s\n", out.ChosenReplica)
+	log.Printf("  file_id=%s version=%d bytes=%d updated=%s\n",
+		out.FileID, out.ChosenVersion, out.Bytes, out.ChosenUpdated.Format(time.RFC3339Nano))
+
+	if len(out.ManifestsUsed) > 0 {
+		log.Println("  manifests used:")
+		for _, m := range out.ManifestsUsed {
+			log.Printf("    - %s  ver=%d  last_update=%s\n",
+				m.Addr, m.Version, m.LastUpdate.Format(time.RFC3339Nano))
+		}
+	}
+	if len(out.ManifestErrors) > 0 {
+		log.Println("  manifest errors:")
+		for _, e := range out.ManifestErrors {
+			log.Printf("    - %s\n", e)
+		}
+	}
+	return out.FileContent, nil
+}
+
+func (c *HTTPClient) CreateHyDFSFileWithContent(hyDFSFileName string, content []byte) error {
+	// 1) derive min_replies from consistency level
+	level := "quorum"
+	minReplies, err := c.minRepliesFor(level)
+	if err != nil {
+		return fmt.Errorf("invalid consistency level %q: %w", level, err)
+	}
+
+	// 2) build request URL
+	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&min_replies=%d",
+		base, mustURLEncode(hyDFSFileName), minReplies)
+	log.Printf("Issuing POST %s\n", u)
+
+	// 3) issue POST
+	resp, err := c.httpClient.Post(u, "application/octet-stream", bytes.NewReader(content))
+	if err != nil {
+		return fmt.Errorf("http POST %s failed: %w", u, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// 4) Decode JSON response
+	type reply struct {
+		Addr   string                `json:"addr"`
+		Status int                   `json:"status"`
+		Result *storage.FileOpResult `json:"result,omitempty"`
+		Err    string                `json:"err,omitempty"`
+		Self   bool                  `json:"self"`
+	}
+	var out struct {
+		Quorum   int     `json:"quorum"`
+		Received []reply `json:"received"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	// 5) Print result summary
+	fmt.Printf("Created %q (min_replies=%d)\n", hyDFSFileName, out.Quorum)
+	for i, r := range out.Received {
+		if r.Result != nil {
+			res := r.Result
+			fmt.Printf("  [%d] %-20s status=%d self=%v\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self)
+			fmt.Printf("       file_token=%s version=%d bytes=%d\n", res.FileToken, res.Version, res.Bytes)
+			fmt.Printf("       op_id=%s ts=%s client=%s seq=%d\n",
+				res.OpID, res.Timestamp.Format(time.RFC3339Nano), res.ClientID, res.ClientSeq)
+		} else {
+			fmt.Printf("  [%d] %-20s status=%d self=%v err=%s\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self, r.Err)
+		}
+	}
+	return nil
+}
+
+func (c *HTTPClient) AppendHyDFSFileContent(hyDFSFileName string, content []byte) error {
+	// 1) derive min_replies from consistency level
+	level := "quorum"
+	minReplies, err := c.minRepliesFor(level)
+	if err != nil {
+		return fmt.Errorf("invalid consistency level %q: %w", level, err)
+	}
+
+	// 2) build request URL
+	base := http_utils.EnsureHTTPBase(c.Config.HydfsHTTP)
+	u := fmt.Sprintf("%s/v1/user/files/content?hydfs_file_name=%s&min_replies=%d",
+		base, mustURLEncode(hyDFSFileName), minReplies)
+	log.Printf("Issuing PUT %s\n", u)
+
+	// 3) issue POST
+	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(content))
+	if err != nil {
+		return fmt.Errorf("create http POST %s request failed: %w", u, err)
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("http POST %s failed: %w", u, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(b)))
+	}
+
+	// 4) Decode JSON response
+	type reply struct {
+		Addr   string                `json:"addr"`
+		Status int                   `json:"status"`
+		Result *storage.FileOpResult `json:"result,omitempty"`
+		Err    string                `json:"err,omitempty"`
+		Self   bool                  `json:"self"`
+	}
+	var out struct {
+		Quorum   int     `json:"quorum"`
+		Received []reply `json:"received"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+
+	// 5) Print result summary
+	fmt.Printf("Created %q (min_replies=%d)\n", hyDFSFileName, out.Quorum)
+	for i, r := range out.Received {
+		if r.Result != nil {
+			res := r.Result
+			fmt.Printf("  [%d] %-20s status=%d self=%v\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self)
+			fmt.Printf("       file_token=%s version=%d bytes=%d\n", res.FileToken, res.Version, res.Bytes)
+			fmt.Printf("       op_id=%s ts=%s client=%s seq=%d\n",
+				res.OpID, res.Timestamp.Format(time.RFC3339Nano), res.ClientID, res.ClientSeq)
+		} else {
+			fmt.Printf("  [%d] %-20s status=%d self=%v err=%s\n", i, generic_utils.ResolveDNSFromIP(r.Addr), r.Status, r.Self, r.Err)
+		}
+	}
+	return nil
+}
+
+func (c *HTTPClient) minRepliesFor(level string) (int, error) {
+	rf := c.Config.ReplicationFactor
+	if rf <= 0 {
+		return 0, fmt.Errorf("invalid replication factor: %d", rf)
+	}
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "one":
+		return 1, nil
+	case "quorum":
+		// strict quorum
+		return rf/2 + 1, nil
+	case "all":
+		return rf, nil
+	default:
+		return 0, fmt.Errorf("invalid consistency level %q (expected one|quorum|all)", level)
+	}
+}
+
+func mustURLEncode(s string) string {
+	return url.QueryEscape(s)
 }

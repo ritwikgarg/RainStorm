@@ -485,6 +485,7 @@ func (c *client) cmdAppend(localFileName, hydfsName, consistencyLevel string) er
 	return nil
 }
 
+
 // get <HyDFSfilename> <localfilename> [consistency(one|quorum|all)]
 // GET /v1/user/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...
 func (c *client) cmdGet(hydfsName, localFileName, consistencyLevel string) error {

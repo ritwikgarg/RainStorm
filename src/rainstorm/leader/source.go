@@ -11,20 +11,22 @@ import (
 )
 
 type Source struct {
-	leader         *Leader // reference to leader for routing + logging
-	SourceFileDir  string
-	SourceFileName string
-	InputRate      int           // tuples per second
-	stopCh         chan struct{} // for controlled shutdown
+	leader                 *Leader // reference to leader for routing + logging
+	SourceFileDir          string
+	SourceFileName         string
+	SourceExactlyOnceState *SourceExactlyOnceState
+	InputRate              int           // tuples per second
+	stopCh                 chan struct{} // for controlled shutdown
 }
 
 func NewSource(l *Leader, dir, file string, rate int) *Source {
 	return &Source{
-		leader:         l,
-		SourceFileDir:  dir,
-		SourceFileName: file,
-		InputRate:      rate,
-		stopCh:         make(chan struct{}),
+		leader:                 l,
+		SourceExactlyOnceState: l.SourceExactlyOnceState,
+		SourceFileDir:          dir,
+		SourceFileName:         file,
+		InputRate:              rate,
+		stopCh:                 make(chan struct{}),
 	}
 }
 
@@ -89,6 +91,13 @@ func (s *Source) run() {
 			Key:   key,
 			Value: []byte(line),
 		}
+
+		tupleData := core.TupleData{
+			Key:   tuple.Key,
+			Value: tuple.Value,
+		}
+
+		s.SourceExactlyOnceState.LogOUTAndMarkPending(tupleID, tupleData)
 
 		// Route using the leader (to Stage 0 operator tasks, i.e., first stage)
 		s.leader.RouteSourceTuple(tuple)

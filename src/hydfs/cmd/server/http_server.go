@@ -1172,15 +1172,22 @@ func (s *HTTPServer) handleUserAppend(w http.ResponseWriter, r *http.Request) {
 //
 // Phase 2: stream file bytes ONLY from that chosen replica and write to a local file.
 func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
+	// TODO: Also accept 'create_local_file' boolean param to create the local file if it doesn't exist.
 	q := r.URL.Query()
 	HyDFSfileName := q.Get("hydfs_file_name")
 	localFileName := q.Get("local_file_name")
+	createLocalFile := q.Get("create_local_file")
 	minStr := q.Get("min_replies")
 
-	fmt.Println("\n\n Handle User GET called with HyDFSfileName:", HyDFSfileName, "localFileName:", localFileName, "minStr:", minStr)
+	fmt.Println("\n\n Handle User GET called with HyDFSfileName:", HyDFSfileName, "localFileName:", localFileName, "minStr:", minStr, "createLocalFile:", createLocalFile)
 
 	if HyDFSfileName == "" || localFileName == "" {
 		http.Error(w, "hydfs_file_name and local_file_name required", http.StatusBadRequest)
+		return
+	}
+
+	if createLocalFile != "true" && createLocalFile != "false" && createLocalFile != "" {
+		http.Error(w, "create_local_file must be 'true' or 'false' if provided", http.StatusBadRequest)
 		return
 	}
 
@@ -1267,19 +1274,25 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 	// ---- Phase 2: fetch file BYTES only from chosen replica and write local file ----
 	var (
 		bytesWritten int64
+		fileContent  []byte
 	)
 
 	if chosenNode == s.SelfNodeID {
 		// Local: stream into buffer then write local file
 		var buf bytes.Buffer
 		gr, err := s.streamLocalGet(HyDFSfileName, &buf)
+
 		if err != nil {
 			http.Error(w, "get local: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := s.FileStore.CreateLocalFile(localFileName, bytes.NewReader(buf.Bytes())); err != nil {
-			http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
-			return
+		if createLocalFile == "false" {
+			fileContent = buf.Bytes() // if create local file is false, return bytes in response
+		} else {
+			if err := s.FileStore.CreateLocalFile(localFileName, bytes.NewReader(buf.Bytes())); err != nil { // else write to local file
+				http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 		bytesWritten = gr.Bytes
 		// trust chosenVersion from manifest-quorum phase
@@ -1319,9 +1332,13 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "multipart read: "+err.Error(), http.StatusBadGateway)
 			return
 		}
-		if err := s.FileStore.CreateLocalFile(localFileName, bytes.NewReader(buf.Bytes())); err != nil {
-			http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
-			return
+		if createLocalFile == "false" {
+			fileContent = buf.Bytes() // if create local file is false, return bytes in response
+		} else {
+			if err := s.FileStore.CreateLocalFile(localFileName, bytes.NewReader(buf.Bytes())); err != nil {
+				http.Error(w, "write local file: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 		bytesWritten = n
 		// if the replica included JSON meta, you could cross-check version if desired:
@@ -1341,6 +1358,7 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 		ChosenReplica  string     `json:"chosen_replica"`
 		ChosenVersion  uint64     `json:"chosen_version"`
 		ChosenUpdated  time.Time  `json:"chosen_last_update"`
+		FileContent    []byte     `json:"file_content"`
 		Bytes          int64      `json:"bytes_written"`
 		Quorum         int        `json:"manifest_quorum"`
 		ManifestsUsed  []manBrief `json:"manifests_used"`
@@ -1367,6 +1385,7 @@ func (s *HTTPServer) handleUserGet(w http.ResponseWriter, r *http.Request) {
 		ChosenReplica:  chosenNode.NodeIDToString(),
 		ChosenVersion:  chosenVersion,
 		ChosenUpdated:  chosenLU,
+		FileContent:    fileContent,
 		Bytes:          bytesWritten,
 		Quorum:         minReplies,
 		ManifestsUsed:  used,

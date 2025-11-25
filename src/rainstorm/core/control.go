@@ -3,15 +3,17 @@ package core
 
 // StartTaskRequest is sent from leader -> worker daemon to start a task process.
 type StartTaskRequest struct {
-	TaskID   TaskID   `json:"task"`
-	Operator string   `json:"operator"`
-	Args     []string `json:"args"`
-	LogPath  string   `json:"log_path"` // HyDFS log file for exactly-once
+	TaskID           TaskID   `json:"task"`
+	Operator         string   `json:"operator"`
+	Args             []string `json:"args"`
+	HyDFSLogFileName string   `json:"hydfs_log_file_name"` // HyDFS log file for exactly-once
+	JobID            string   `json:"job_id"`              // Job ID
 }
 
 // StopTaskRequest is sent from leader -> worker daemon to stop a task process (gracefully).
 type StopTaskRequest struct {
 	TaskID TaskID `json:"task"`
+	JobID  string `json:"job_id"` // Job ID
 }
 
 // KillTaskRequest is sent from leader -> worker to kill a task process (forcefully).
