@@ -97,7 +97,6 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
-	"encoding/base64"
 	"fmt"
 	"log"
 	"os"
@@ -113,7 +112,7 @@ type TupleID struct {
 type Tuple struct {
 	ID    TupleID `json:"id"`
 	Key   string  `json:"key"`
-	Value []byte  `json:"value"`
+	Value string `json:"value"`
 }
 
 var logger *log.Logger
@@ -151,64 +150,58 @@ func main() {
 	logger.Println("Program started. Pattern =", pattern, " Column =", colIndex)
 
 	for sc.Scan() {
-        line := sc.Text()
-        logger.Println("Input JSON tuple:", line)
+		line := sc.Text()
 
-        // -------- 1. Decode JSON Tuple --------
-        var t Tuple
-        if err := json.Unmarshal([]byte(line), &t); err != nil {
-            logger.Println("JSON unmarshal failed:", err)
-            continue
-        }
+		logger.Println("Input JSON tuple:", line)
 
-        // -------- 2. Decode Base64 value --------
-        decodedValue, err := base64.StdEncoding.DecodeString(string(t.Value))
-        if err != nil {
-            logger.Println("Base64 decode failed:", err)
-            continue
-        }
+		// -------- 1. Decode JSON Tuple --------
+		var t Tuple
+		if err := json.Unmarshal([]byte(line), &t); err != nil {
+			logger.Println("JSON unmarshal failed:", err)
+			continue
+		}
 
-        csvLine := string(decodedValue)
-        logger.Println("CSV line:", csvLine)
+		logger.Println("Decoded tuple:", t)
 
-        // -------- 3. Perform grep on FULL CSV line --------
-        if !strings.Contains(csvLine, pattern) {
-            continue
-        }
+		csvLine := string(t.Value)
 
-        // -------- 4. Parse CSV --------
-        r := csv.NewReader(strings.NewReader(csvLine))
-        record, err := r.Read()
-        if err != nil {
-            logger.Println("CSV parse failed:", err)
-            continue
-        }
+		// -------- 2. Perform grep on FULL CSV line --------
+		if !strings.Contains(csvLine, pattern) {
+			continue
+		}
 
-        if colIndex < 0 || colIndex >= len(record) {
-            logger.Println("Column index out of bounds:", colIndex)
-            continue
-        }
+		// -------- 3. Parse CSV --------
+		r := csv.NewReader(strings.NewReader(csvLine))
+		record, err := r.Read()
+		if err != nil {
+			logger.Println("CSV parse failed:", err)
+			continue
+		}
 
-        colValue := record[colIndex]
+		if colIndex < 0 || colIndex >= len(record) {
+			logger.Println("Column index out of bounds:", colIndex)
+			continue
+		}
 
-        // -------- 5. Build output tuple --------
-        out := Tuple{
-            ID:    t.ID,
-            Key:   colValue,
-            Value: t.Value, // keep original Base64 value
-        }
+		colValue := record[colIndex]
 
-        // -------- 6. Emit JSON to stdout --------
-        b, err := json.Marshal(out)
-        if err != nil {
-            logger.Println("Failed to marshal output tuple:", err)
-            continue
-        }
+		// -------- 4. Build output tuple --------
+		out := Tuple{
+			ID:    t.ID,
+			Key:   colValue,
+			Value: t.Value,
+		}
 
-        fmt.Println(string(b))
-        logger.Println("Emitted tuple with key:", colValue)
-    }
+		// -------- 5. Emit JSON to stdout --------
+		b, err := json.Marshal(out)
+		if err != nil {
+			logger.Println("Failed to marshal output tuple:", err)
+			continue
+		}
 
+		fmt.Println(string(b))
+		logger.Println("Emitted tuple with key:", colValue)
+	}
 
 	logger.Println("Scanner ended, exiting program.")
 }
