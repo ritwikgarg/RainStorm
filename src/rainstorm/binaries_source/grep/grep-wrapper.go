@@ -165,9 +165,11 @@ func main() {
 		logger.Println("Decoded tuple:", t)
 		logger.Println("\n")
 
+        logger.Println("t.Value:", t.Value)
+        logger.Println("\n")
 
 		csvLine := string(t.Value)
-		logger.Println("t.Value (csvLine):", csvLine)
+		logger.Println("csvLine:", csvLine)
         logger.Println("\n")
 
 
