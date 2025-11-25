@@ -119,7 +119,7 @@ var logger *log.Logger
 
 func init() {
 	// Log file path — change if needed
-	f, err := os.OpenFile("/tmp/grep-wrapper.log",
+	f, err := os.OpenFile("/home/mp4/grep-wrapper.log",
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 
 	if err != nil {
