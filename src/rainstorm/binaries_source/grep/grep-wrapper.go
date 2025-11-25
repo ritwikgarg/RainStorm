@@ -1,4 +1,4 @@
-package main
+package grep
 
 import (
 	"bufio"
@@ -68,8 +68,8 @@ func main() {
 		// -------- 4. Build output tuple --------
 		out := Tuple{
 			ID:    t.ID,
-			Key:   colValue,  // extracted column becomes key
-			Value: t.Value,   // original CSV stays unchanged
+			Key:   colValue, // extracted column becomes key
+			Value: t.Value,  // original CSV stays unchanged
 		}
 
 		// -------- 5. Emit JSON --------
