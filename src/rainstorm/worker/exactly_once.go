@@ -242,7 +242,6 @@ func (tes *TaskExactlyOnceState) MarkTupleAcked(tupleID core.TupleID) {
 // just accepted for processing at this task.
 func (tes *TaskExactlyOnceState) AppendINLog(tupleID core.TupleID) {
 	rec := LogRecord{
-		JobID:   tes.JobID,
 		Type:    "IN",
 		TupleID: &tupleID,
 		TS:      time.Now().Unix(),
@@ -254,7 +253,6 @@ func (tes *TaskExactlyOnceState) AppendINLog(tupleID core.TupleID) {
 // emitting downstream (before actually sending it).
 func (tes *TaskExactlyOnceState) AppendOUTLog(tupleID core.TupleID, tupleData core.TupleData, acked bool) {
 	rec := LogRecord{
-		JobID:     tes.JobID,
 		Type:      "OUT",
 		TupleID:   &tupleID,
 		TupleData: &tupleData,
@@ -269,7 +267,6 @@ func (tes *TaskExactlyOnceState) AppendOUTLog(tupleID core.TupleID, tupleData co
 // on OUT{acked:true} if you prefer.
 func (tes *TaskExactlyOnceState) AppendACKLog(tupleID core.TupleID) {
 	rec := LogRecord{
-		JobID:   tes.JobID,
 		Type:    "ACK",
 		TupleID: &tupleID,
 		TS:      time.Now().Unix(),

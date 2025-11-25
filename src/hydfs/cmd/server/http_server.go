@@ -1401,7 +1401,7 @@ func (s *HTTPServer) handleReplicaCreateWithData(w http.ResponseWriter, r *http.
 	seqStr := q.Get("seq")
 	tsStr := q.Get("ts_ns")
 
-	log.Println("\n\n[hydfs_http_server] handleReplicaCreateWithData called with HyDFSFileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
+	log.Println("[hydfs_http_server] handleReplicaCreateWithData called with HyDFSFileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
 
 	if HyDFSFileName == "" || clientID == "" || seqStr == "" || tsStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, client_id, seq, ts_ns required", http.StatusBadRequest)
@@ -1439,7 +1439,7 @@ func (s *HTTPServer) handleReplicaAppend(w http.ResponseWriter, r *http.Request)
 	seqStr := q.Get("seq")
 	tsStr := q.Get("ts_ns")
 
-	log.Println("\n\n [hydfs_http_server] Handle Replica APPEND called with HyDFSfileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
+	log.Println("[hydfs_http_server] Handle Replica APPEND called with HyDFSfileName:", HyDFSFileName, "clientID:", clientID, "seqStr:", seqStr, "tsStr:", tsStr)
 
 	if HyDFSFileName == "" || clientID == "" || seqStr == "" || tsStr == "" {
 		http.Error(w, "missing query params: hydfs_file_name, client_id, seq, ts_ns required", http.StatusBadRequest)
@@ -1469,7 +1469,7 @@ func (s *HTTPServer) handleReplicaAppend(w http.ResponseWriter, r *http.Request)
 func (s *HTTPServer) handleReplicaManifest(w http.ResponseWriter, r *http.Request) {
 	fileName := r.URL.Query().Get("file_name")
 
-	log.Println("\n\n [hydfs_http_server] Handle Replica GET MANIFEST called with HyDFSfileName:", fileName)
+	log.Println("[hydfs_http_server] Handle Replica GET MANIFEST called with HyDFSfileName:", fileName)
 
 	if fileName == "" {
 		http.Error(w, "file_name required", http.StatusBadRequest)
@@ -1503,7 +1503,7 @@ func (s *HTTPServer) handleReplicaManifest(w http.ResponseWriter, r *http.Reques
 func (s *HTTPServer) handleReplicaGet(w http.ResponseWriter, r *http.Request) {
 	fileName := r.URL.Query().Get("hydfs_file_name")
 
-	log.Println("\n\n [hydfs_http_server] Handle Replica GET FILE called with HyDFSfileName:", fileName)
+	log.Println("[hydfs_http_server] Handle Replica GET FILE called with HyDFSfileName:", fileName)
 
 	if fileName == "" {
 		http.Error(w, "hydfs_file_name required", http.StatusBadRequest)

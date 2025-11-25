@@ -173,7 +173,7 @@ func (a *Agent) KillTask(t core.KillTaskRequest) (core.WorkerInfo, error) {
 	log.Printf(generic_utils.Blue+"[worker-agent] KillTask: requested kill for %+v on worker %v\n\n"+generic_utils.Reset, t.TaskID, a.self.NodeID)
 	return response, nil
 }
-
+	
 // HandleTaskMapUpdate processes a new task map from the leader.
 func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 	a.mu.Lock()
