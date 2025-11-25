@@ -1,96 +1,3 @@
-// package grep
-//
-// import (
-// 	"bufio"
-// 	"encoding/csv"
-// 	"encoding/json"
-// 	"fmt"
-// 	"os"
-// 	"strings"
-// )
-//
-// type TupleID struct {
-// 	Stage     int    `json:"stage"`
-// 	TaskIndex int    `json:"task_index"`
-// 	Seq       uint64 `json:"seq"`
-// }
-//
-// type Tuple struct {
-// 	ID    TupleID `json:"id"`
-// 	Key   string  `json:"key"`
-// 	Value []byte  `json:"value"`
-// }
-//
-// func main() {
-//
-// 	if len(os.Args) < 3 {
-// 		fmt.Fprintf(os.Stderr, "Usage: %s <pattern> <column-index>\n", os.Args[0])
-// 		os.Exit(1)
-// 	}
-//
-// 	// pattern to look for in the entire CSV line
-// 	pattern := os.Args[1]
-//
-// 	// which CSV column to extract from matched line
-// 	colIndex := atoiOrExit(os.Args[2])
-//
-// 	sc := bufio.NewScanner(os.Stdin)
-//
-// 	for sc.Scan() {
-// 		line := sc.Text()
-//
-// 		// -------- 1. Decode JSON Tuple --------
-// 		var t Tuple
-//         fmt.Fprintln(os.Stderr, "[DEBUG] input line:", line)
-// 		if err := json.Unmarshal([]byte(line), &t); err != nil {
-// 			continue
-// 		}
-//         fmt.Fprintln(os.Stderr, "[DEBUG] unmarshall output:", t)
-//
-// 		csvLine := string(t.Value) // convert []byte CSV to string
-//
-// 		// -------- 2. Perform grep on FULL CSV line --------
-// 		if !strings.Contains(csvLine, pattern) {
-// 			continue
-// 		}
-//
-// 		// -------- 3. Decode CSV into columns --------
-// 		r := csv.NewReader(strings.NewReader(csvLine))
-// 		record, err := r.Read()
-// 		if err != nil {
-// 			continue
-// 		}
-//
-// 		if colIndex < 0 || colIndex >= len(record) {
-// 			continue
-// 		}
-//
-// 		colValue := record[colIndex]
-//
-// 		// -------- 4. Build output tuple --------
-// 		out := Tuple{
-// 			ID:    t.ID,
-// 			Key:   colValue, // extracted column becomes key
-// 			Value: t.Value,  // original CSV stays unchanged
-// 		}
-//
-// 		// -------- 5. Emit JSON --------
-// 		b, _ := json.Marshal(out)
-// 		fmt.Println(string(b))
-// 	}
-// }
-//
-// func atoiOrExit(s string) int {
-// 	var x int
-// 	_, err := fmt.Sscanf(s, "%d", &x)
-// 	if err != nil {
-// 		fmt.Fprintf(os.Stderr, "invalid column index: %s\n", s)
-// 		os.Exit(1)
-// 	}
-// 	return x
-// }
-
-
 package main
 
 import (
@@ -101,6 +8,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 )
 
 type TupleID struct {
@@ -109,18 +17,28 @@ type TupleID struct {
 	Seq       uint64 `json:"seq"`
 }
 
+type TupleType string
+
+const (
+	Data TupleType = "DATA"
+	EOS  TupleType = "EOS"
+)
+
+// Tuple is the unit of data passed between stages.
 type Tuple struct {
-	ID    TupleID `json:"id"`
-	Key   string  `json:"key"`
-	Value string `json:"value"`
+	ID    TupleID   `json:"id"` // This ID indicates the origin of the tuple
+	Type  TupleType `json:"type"`
+	Key   string    `json:"key"`
+	Value string    `json:"value"`
 }
 
 var logger *log.Logger
 
 func init() {
-	// Log file path — change if needed
-	f, err := os.OpenFile("/home/mp4/grep-wrapper.log",
-		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	// Log file path using current timestamp
+	filename := fmt.Sprintf("grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
+	f, err := os.OpenFile(filename,
+		os.O_CREATE|os.O_WRONLY, 0644)
 
 	if err != nil {
 		// Fall back to stderr ONLY if log file fails
@@ -153,7 +71,6 @@ func main() {
 		line := sc.Text()
 
 		logger.Println("Input line:", line)
-		logger.Println("\n")
 
 		// -------- 1. Decode JSON Tuple --------
 		var t Tuple
@@ -163,15 +80,11 @@ func main() {
 		}
 
 		logger.Println("Decoded tuple:", t)
-		logger.Println("\n")
 
         logger.Println("t.Value:", t.Value)
-        logger.Println("\n")
 
 		csvLine := string(t.Value)
 		logger.Println("csvLine:", csvLine)
-        logger.Println("\n")
-
 
 		// -------- 2. Perform grep on FULL CSV line --------
 		if !strings.Contains(csvLine, pattern) {
@@ -196,12 +109,12 @@ func main() {
 		// -------- 4. Build output tuple --------
 		out := Tuple{
 			ID:    t.ID,
+			Type:  t.Type,
 			Key:   colValue,
 			Value: csvLine,
 		}
 
         logger.Println("Built output tuple (before Marshal):", out)
-        logger.Println("\n")
 
 		// -------- 5. Emit JSON to stdout --------
 		b, err := json.Marshal(out)
@@ -212,7 +125,6 @@ func main() {
 
 		fmt.Println(string(b))
 		logger.Println("Emitted tuple (b):", b)
-		logger.Println("\n")
 	}
 
 	logger.Println("Scanner ended, exiting program.")
