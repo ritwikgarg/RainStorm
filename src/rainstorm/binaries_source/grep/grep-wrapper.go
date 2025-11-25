@@ -36,7 +36,7 @@ var logger *log.Logger
 
 func init() {
 	// Log file path using current timestamp
-	filename := fmt.Sprintf("grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
+	filename := fmt.Sprintf("/home/mp4/grep-wrapper-%s.log", time.Now().Format("20060102-150405"))
 	f, err := os.OpenFile(filename,
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 

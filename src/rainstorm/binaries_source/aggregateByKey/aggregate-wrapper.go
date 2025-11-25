@@ -37,7 +37,7 @@ var logger *log.Logger
 // which stores a aggregate by key it received in the Tuple.
 func init() {
 	// Log file path using current timestamp
-	filename := fmt.Sprintf("aggregate-wrapper-%s.log", time.Now().Format("20060102-150405"))
+	filename := fmt.Sprintf("/home/mp4/aggregate-wrapper-%s.log", time.Now().Format("20060102-150405"))
 	f, err := os.OpenFile(filename,
 		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 
