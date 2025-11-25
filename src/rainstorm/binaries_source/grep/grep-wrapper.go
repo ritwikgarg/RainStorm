@@ -165,9 +165,11 @@ func main() {
 		logger.Println("Decoded tuple:", t)
 		logger.Println("\n")
 
+        logger.Println("t.Value:", t.Value)
+        logger.Println("\n")
 
 		csvLine := string(t.Value)
-		logger.Println("t.Value (csvLine):", csvLine)
+		logger.Println("csvLine:", csvLine)
         logger.Println("\n")
 
 
@@ -195,7 +197,7 @@ func main() {
 		out := Tuple{
 			ID:    t.ID,
 			Key:   colValue,
-			Value: t.Value,
+			Value: csvLine,
 		}
 
         logger.Println("Built output tuple (before Marshal):", out)
