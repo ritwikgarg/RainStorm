@@ -308,13 +308,6 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		}
 	}
 
-	if !lastStage {
-		// Log the output tuple to local log
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n", from, t.ID, t.Key, t.Value, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
-	} else {
-		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q at last stage at: %d\n", from, t.ID, t.Key, t.Value, time.Now().Unix())
-	}
-
 	// Update the tuple's ID to mark current stage and task as the producer
 	updatedProducerInTupleID := core.TupleID{ // (self)
 		Stage:     taskRuntimeStage,
@@ -326,6 +319,18 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		ID:    updatedProducerInTupleID,
 		Key:   t.Key,
 		Value: t.Value,
+	}
+
+	updatedProducerTaskID := core.TaskID{
+		Stage:     taskRuntimeStage,
+		TaskIndex: taskRuntimeIndex,
+	}
+
+	if !lastStage {
+		// Log the output tuple to local log
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n", updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value, taskID.Stage, taskID.TaskIndex, time.Now().Unix())
+	} else {
+		_, _ = fmt.Fprintf(localLogFile, "[task-runtime] task: %+v emitted tuple: ID=%+v Key=%q Value=%q at last stage at: %d\n", updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value, time.Now().Unix())
 	}
 
 	// 1) Add updated output tuple on HyDFS (IN/OUT logs for exactly-once)
@@ -356,8 +361,8 @@ func (a *Agent) handleTaskOutput(from core.TaskID, t core.Tuple, localLogFile *o
 		} else {
 			log.Printf("[agent] task: %+v is delivering tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
 			// remote delivery via HTTP
-			if err := a.httpClient.SendTuple(destWorker, taskID, t, version); err != nil {
-				log.Printf("[agent] failed to send tuple %+v → %v: %v", t.ID, taskID, err)
+			if err := a.httpClient.SendTuple(destWorker, taskID, newTuple, version); err != nil {
+				log.Printf("[agent] failed to send tuple %+v → %v: %v", newTuple.ID, taskID, err)
 			}
 		}
 	}
