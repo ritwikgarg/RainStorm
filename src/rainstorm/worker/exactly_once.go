@@ -303,6 +303,28 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 	tes.appendRecord(rec)
 }
 
+// ---------------------- Logging in main thread ----------------------
+// appendRecord marshals a LogRecord and appends it as a single JSON line
+// to the HyDFS log file.
+func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+	if tes.httpClient == nil {
+		log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+		return
+	}
+
+	b, err := json.Marshal(rec)
+	if err != nil {
+		log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+		return
+	}
+	b = append(b, '\n')
+
+	if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+		log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+	}
+}
+
+// ---------------------- Logging in separate goroutine for every op ----------------------
 // appendRecord marshals a LogRecord and appends it as a single JSON line
 // to the HyDFS log file.
 // func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
@@ -325,10 +347,11 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 // 	}()
 // }
 
-func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
-	// Non-blocking or bounded channel as needed
-	tes.logCh <- rec // blocks when buffer is full
-}
+// ---------------------- Logging with batching in a dedicated goroutine ----------------------
+// func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+// 	// Non-blocking or bounded channel as needed
+// 	tes.logCh <- rec // blocks when buffer is full
+// }
 
 // func (tes *TaskExactlyOnceState) startLogger() {
 // 	go func() {
