@@ -433,26 +433,28 @@ func (a *Agent) handleTaskOutput(
 
 	// 3) Deliver ACK back to upstream task/source (producer in t.ID).
 	//    That upstream might be source (Stage == -1) or another task.
-	go func() {
-		var upstreamWorker core.WorkerInfo
-		var ackForSource bool
+	if !isEOS { // Don't need to ACK EOS tuples
+		go func() {
+			var upstreamWorker core.WorkerInfo
+			var ackForSource bool
 
-		if t.ID.Stage == -1 {
-			// ACK source on leader side.
-			ackForSource = true
-		} else {
-			ackForSource = false
-			a.mu.Lock()
-			upstreamStageMap := taskMapCopy[t.ID.Stage]
-			upstreamWorker = upstreamStageMap[t.ID.TaskIndex]
-			a.mu.Unlock()
-		}
+			if t.ID.Stage == -1 {
+				// ACK source on leader side.
+				ackForSource = true
+			} else {
+				ackForSource = false
+				a.mu.Lock()
+				upstreamStageMap := taskMapCopy[t.ID.Stage]
+				upstreamWorker = upstreamStageMap[t.ID.TaskIndex]
+				a.mu.Unlock()
+			}
 
-		if err := a.httpClient.SendTupleAck(upstreamWorker, t.ID, ackForSource); err != nil {
-			log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
-				t.ID, upstreamWorker, err)
-		}
-	}()
+			if err := a.httpClient.SendTupleAck(upstreamWorker, t.ID, ackForSource); err != nil {
+				log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
+					t.ID, upstreamWorker, err)
+			}
+		}()
+	}
 
 	if lastStage && isEOS {
 		log.Printf("[agent] task: %+v emitted final EOS tuple at last stage; notifying leader of completion\n", from)
