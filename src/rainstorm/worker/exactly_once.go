@@ -27,6 +27,8 @@ type TaskExactlyOnceState struct {
 	LastSeqNoProduced uint64 // highest Seq we’ve seen for THIS job as producer
 
 	httpClient *client.HTTPClient
+
+	logCh chan LogRecord
 }
 
 // LogRecord is one JSON line in the HyDFS log.
@@ -56,6 +58,7 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 		httpClient: httpClient,
 		Seen:       make(map[core.TupleID]struct{}),
 		Pending:    make(map[core.TupleID]core.TupleData),
+		logCh:      make(chan LogRecord, 1048576),
 	}
 }
 
@@ -69,6 +72,10 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 	tes.JobID = jobID
 	tes.Seen = make(map[core.TupleID]struct{})
 	tes.Pending = make(map[core.TupleID]core.TupleData)
+	if tes.logCh == nil {
+		tes.logCh = make(chan LogRecord, 1048576)
+	}
+	tes.startLogger()
 
 	content, err := tes.httpClient.GetHyDFSFileContent(hyDFSLogFileName)
 	if err != nil || len(content) == 0 {
@@ -298,22 +305,47 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 
 // appendRecord marshals a LogRecord and appends it as a single JSON line
 // to the HyDFS log file.
+// func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+// 	go func() {
+// 		if tes.httpClient == nil {
+// 			log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+// 			return
+// 		}
+
+// 		b, err := json.Marshal(rec)
+// 		if err != nil {
+// 			log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+// 			return
+// 		}
+// 		b = append(b, '\n')
+
+// 		if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+// 			log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+// 		}
+// 	}()
+// }
+
 func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+	// Non-blocking or bounded channel as needed
+	tes.logCh <- rec // blocks when buffer is full
+}
+
+func (tes *TaskExactlyOnceState) startLogger() {
 	go func() {
-		if tes.httpClient == nil {
-			log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
-			return
-		}
-
-		b, err := json.Marshal(rec)
-		if err != nil {
-			log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
-			return
-		}
-		b = append(b, '\n')
-
-		if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
-			log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+		for rec := range tes.logCh {
+			if tes.httpClient == nil {
+				log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+				continue
+			}
+			b, err := json.Marshal(rec)
+			if err != nil {
+				log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+				continue
+			}
+			b = append(b, '\n')
+			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+			}
 		}
 	}()
 }
