@@ -262,6 +262,10 @@ func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int
 				TaskMapVersion: taskMapVersion,
 			}
 
+			// Pretty print the task map payload created
+			log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] broadcasting task map to worker %v\n"+generic_utils.Reset, w.NodeID)
+			log.Printf(generic_utils.Pink+"[rainstorm-leader-http-client] task map payload: %+v\n"+generic_utils.Reset, req)
+
 			body, err := json.Marshal(&req)
 			if err != nil {
 				log.Printf(generic_utils.Red+"[rainstorm-leader-http-client] failed to marshal task map for worker %v: %v\n"+generic_utils.Reset, w.NodeID, err)

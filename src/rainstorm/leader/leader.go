@@ -180,36 +180,15 @@ func (l *Leader) StopJob() error {
 		}
 	}
 
-	// Clear TasksPerStage.
-	for s := range l.TasksPerStage {
-		l.TasksPerStage[s] = 0
-	}
-
-	// New (empty) map snapshot.
+	// New map snapshot with empty worker info.
 	newTaskMap := l.cloneTaskMapWithoutLock()
 
-	// Bump the task map version for this change.
-	version := l.taskMapVersion.Add(1)
 	l.taskMapVersion.Store(0) // reset for next job
+	version := l.taskMapVersion.Load()
 
 	// Snapshot workers, source, etc.
 	workers := l.cloneWorkersWithoutLock()
 	src := l.Source
-
-	// Clear job-specific leader state.
-	l.JobInitialized = false
-	l.CurrentJobID = ""
-	l.Source = nil
-	l.SourceExactlyOnceState = nil
-	l.finalStageCompleted = nil
-
-	// Clear stored cfg so nothing accidentally reads stale values.
-	l.RainstormConfig.NStages = 0
-	l.RainstormConfig.NTasksPerStage = 0
-	l.RainstormConfig.RainstormSourceDir = ""
-	l.RainstormConfig.RainstormSourceFileName = ""
-	l.RainstormConfig.HydfsDestFileName = ""
-	l.RainstormConfig = core.RainstormConfig{}
 
 	l.mu.Unlock()
 
@@ -220,14 +199,35 @@ func (l *Leader) StopJob() error {
 
 	// 2) Broadcast the empty task map to all workers so they know
 	//    there should be no running tasks.
-	l.httpClient.BroadcastTaskMap(workers, newTaskMap, version)
+	l.httpClient.BroadcastTaskMap(workers, oldTaskMap, version)
 
 	// 3) Use CallRPCs to send StopTask RPCs all tasks (since it computes a diff internally).
 	l.CallRPCs(oldTaskMap, newTaskMap)
 
-	// Now completely clear the taskmap.
+	// 4) Clear leader state.
 	l.mu.Lock()
+	// Completely clear the taskmap.
 	l.taskMap = make(map[int]map[int]core.WorkerInfo)
+
+	// Clear job-specific leader state.
+	l.JobInitialized = false
+	l.CurrentJobID = ""
+	l.Source = nil
+	l.SourceExactlyOnceState = nil
+	l.finalStageCompleted = nil
+
+	// Clear TasksPerStage.
+	for s := range l.TasksPerStage {
+		l.TasksPerStage[s] = 0
+	}
+
+	// Clear stored cfg so nothing accidentally reads stale values.
+	l.RainstormConfig.NStages = 0
+	l.RainstormConfig.NTasksPerStage = 0
+	l.RainstormConfig.RainstormSourceDir = ""
+	l.RainstormConfig.RainstormSourceFileName = ""
+	l.RainstormConfig.HydfsDestFileName = ""
+	l.RainstormConfig = core.RainstormConfig{}
 	l.mu.Unlock()
 
 	log.Println("[leader] StopJob: job fully stopped")

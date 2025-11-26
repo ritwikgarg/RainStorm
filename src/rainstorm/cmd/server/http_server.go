@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"rainstorm-g33/rainstorm/core"
@@ -246,6 +247,10 @@ func (s *HTTPServer) handleTaskMapUpdate(w http.ResponseWriter, r *http.Request)
 
 	var req core.TaskMapPayload
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		log.Printf(generic_utils.Red+"[rainstorm_http_server] failed to decode task_map update request: %v\n"+generic_utils.Reset, err)
+		// Log the request body received
+		body, _ := io.ReadAll(r.Body)
+		log.Printf(generic_utils.Red+"[rainstorm_http_server] request body: %s\n"+generic_utils.Reset, body)
 		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
 		return
 	}
