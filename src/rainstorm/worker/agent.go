@@ -192,7 +192,6 @@ func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 		// Reset taskMap, taskMap version and currentJobID
 		a.taskMap = make(map[int]map[int]core.WorkerInfo)
 		a.taskMapVersion.Store(0)
-		a.CurrentJobID = ""
 	} else if payload.TaskMapVersion > a.taskMapVersion.Load() {
 		a.taskMapVersion.Store(int64(payload.TaskMapVersion))
 		a.taskMap = payload.TaskMap
@@ -219,6 +218,12 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 	delete(a.ExactlyOnceState, taskID)
 	// Clean up EOS state for this task
 	delete(a.TaskEOSState, taskID)
+
+	// if a.tasks is empty, reset CurrentJobID
+	if len(a.tasks) == 0 {
+		a.CurrentJobID = ""
+	}
+
 	a.mu.Unlock()
 
 	if wasStopping {

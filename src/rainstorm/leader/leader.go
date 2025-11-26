@@ -164,21 +164,8 @@ func (l *Leader) StopJob() error {
 	// Snapshot old assignments so CallRPCs can compute the diff.
 	oldTaskMap := l.cloneTaskMapWithoutLock()
 
-	// Replace taskMap with empty worker info (no tasks anywhere).
-	for stage := 0; stage < l.RainstormConfig.NStages; stage++ {
-		numTasks := l.TasksPerStage[stage]
-		if numTasks <= 0 {
-			continue
-		}
-
-		if _, ok := l.taskMap[stage]; !ok {
-			l.taskMap[stage] = make(map[int]core.WorkerInfo, numTasks)
-		}
-
-		for tIdx := 0; tIdx < numTasks; tIdx++ {
-			l.taskMap[stage][tIdx] = core.WorkerInfo{}
-		}
-	}
+	// Completely clear the taskmap.
+	l.taskMap = make(map[int]map[int]core.WorkerInfo)
 
 	// New map snapshot with empty worker info.
 	newTaskMap := l.cloneTaskMapWithoutLock()
@@ -206,8 +193,6 @@ func (l *Leader) StopJob() error {
 
 	// 4) Clear leader state.
 	l.mu.Lock()
-	// Completely clear the taskmap.
-	l.taskMap = make(map[int]map[int]core.WorkerInfo)
 
 	// Clear job-specific leader state.
 	l.JobInitialized = false
