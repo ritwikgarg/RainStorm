@@ -306,46 +306,46 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 // ---------------------- Logging in main thread ----------------------
 // appendRecord marshals a LogRecord and appends it as a single JSON line
 // to the HyDFS log file.
-func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
-	if tes.httpClient == nil {
-		log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
-		return
-	}
+// func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+// 	if tes.httpClient == nil {
+// 		log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+// 		return
+// 	}
 
-	b, err := json.Marshal(rec)
-	if err != nil {
-		log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
-		return
-	}
-	b = append(b, '\n')
+// 	b, err := json.Marshal(rec)
+// 	if err != nil {
+// 		log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+// 		return
+// 	}
+// 	b = append(b, '\n')
 
-	if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
-		log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
-	}
-}
+// 	if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+// 		log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+// 	}
+// }
 
 // ---------------------- Logging in separate goroutine for every op ----------------------
 // appendRecord marshals a LogRecord and appends it as a single JSON line
 // to the HyDFS log file.
-// func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
-// 	go func() {
-// 		if tes.httpClient == nil {
-// 			log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
-// 			return
-// 		}
+func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+	go func() {
+		if tes.httpClient == nil {
+			log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+			return
+		}
 
-// 		b, err := json.Marshal(rec)
-// 		if err != nil {
-// 			log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
-// 			return
-// 		}
-// 		b = append(b, '\n')
+		b, err := json.Marshal(rec)
+		if err != nil {
+			log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+			return
+		}
+		b = append(b, '\n')
 
-// 		if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
-// 			log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
-// 		}
-// 	}()
-// }
+		if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+			log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+		}
+	}()
+}
 
 // ---------------------- Logging with batching in a dedicated goroutine ----------------------
 // func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
