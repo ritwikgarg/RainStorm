@@ -164,8 +164,21 @@ func (l *Leader) StopJob() error {
 	// Snapshot old assignments so CallRPCs can compute the diff.
 	oldTaskMap := l.cloneTaskMapWithoutLock()
 
-	// Replace taskMap with an empty one (no tasks anywhere).
-	l.taskMap = make(map[int]map[int]core.WorkerInfo)
+	// Replace taskMap with empty worker info (no tasks anywhere).
+	for stage := 0; stage < l.RainstormConfig.NStages; stage++ {
+		numTasks := l.TasksPerStage[stage]
+		if numTasks <= 0 {
+			continue
+		}
+
+		if _, ok := l.taskMap[stage]; !ok {
+			l.taskMap[stage] = make(map[int]core.WorkerInfo, numTasks)
+		}
+
+		for tIdx := 0; tIdx < numTasks; tIdx++ {
+			l.taskMap[stage][tIdx] = core.WorkerInfo{}
+		}
+	}
 
 	// Clear TasksPerStage.
 	for s := range l.TasksPerStage {
@@ -177,6 +190,7 @@ func (l *Leader) StopJob() error {
 
 	// Bump the task map version for this change.
 	version := l.taskMapVersion.Add(1)
+	l.taskMapVersion.Store(0) // reset for next job
 
 	// Snapshot workers, source, etc.
 	workers := l.cloneWorkersWithoutLock()
@@ -210,6 +224,11 @@ func (l *Leader) StopJob() error {
 
 	// 3) Use CallRPCs to send StopTask RPCs all tasks (since it computes a diff internally).
 	l.CallRPCs(oldTaskMap, newTaskMap)
+
+	// Now completely clear the taskmap.
+	l.mu.Lock()
+	l.taskMap = make(map[int]map[int]core.WorkerInfo)
+	l.mu.Unlock()
 
 	log.Println("[leader] StopJob: job fully stopped")
 	return nil
@@ -893,6 +912,20 @@ func (l *Leader) GetTaskMap() (core.TaskMapPayload, error) {
 func (l *Leader) buildPlan(
 	oldMap, newMap map[int]map[int]core.WorkerInfo,
 ) []client.PlanAction {
+
+	// Pretty print old and new map:
+	log.Println("[leader] old task map:")
+	for stage, tasks := range oldMap {
+		for idx, worker := range tasks {
+			log.Printf("[leader]  - stage %d, task %d: %+v\n", stage, idx, worker)
+		}
+	}
+	log.Println("[leader] new task map:")
+	for stage, tasks := range newMap {
+		for idx, worker := range tasks {
+			log.Printf("[leader]  - stage %d, task %d: %+v\n", stage, idx, worker)
+		}
+	}
 
 	plan := []client.PlanAction{}
 
