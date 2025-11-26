@@ -274,8 +274,12 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 				req.Tuple.ID, req.TaskID)
 			return nil
 		}
-		// Log IN record for this tuple.
-		tes.AppendINLog(req.Tuple.ID)
+		if req.Tuple.Type == core.Data {
+			// Log IN record for this tuple.
+			tes.AppendINLog(req.Tuple.ID)
+		} else if req.Tuple.Type == core.EOS {
+			tes.AppendINEOSLog()
+		}
 	}
 
 	// -------- EOS HANDLING --------
@@ -405,7 +409,7 @@ func (a *Agent) handleTaskOutput(
 			tes.MarkTuplePending(newTuple.ID, tupleData)
 			tes.AppendOUTLog(newTuple.ID, tupleData, false)
 		} else {
-			tes.AppendEOSLog()
+			tes.AppendOUTEOSLog()
 		}
 	}
 
