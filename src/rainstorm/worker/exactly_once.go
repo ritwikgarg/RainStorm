@@ -43,11 +43,11 @@ type TaskExactlyOnceState struct {
 //	...
 type LogRecord struct {
 	JobID     string          `json:"jobID,omitempty"` // only present on META
-	Type      string          `json:"type"`            // "META", "IN", "OUT", "ACK", "EOS"
+	Type      string          `json:"type"`            // "META", "IN", "OUT", "ACK", "OUT_IN", "OUT_EOS"
 	TupleID   *core.TupleID   `json:"tupleID,omitempty"`
 	TupleData *core.TupleData `json:"tuple_data,omitempty"`
 	Acked     bool            `json:"acked,omitempty"`
-	TS        int64           `json:"ts_unix,omitempty"` // seconds since epoch, for debugging
+	TS        string          `json:"ts,omitempty"` // seconds since epoch, for debugging
 }
 
 // NewTaskExactlyOnceState wires the HTTP client and initializes empty maps.
@@ -79,9 +79,11 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 		meta := struct {
 			JobID string `json:"jobID"`
 			Type  string `json:"type"`
+			TS    string `json:"ts,omitempty"`
 		}{
 			JobID: jobID,
 			Type:  "META",
+			TS:    time.Now().Format(time.RFC3339),
 		}
 
 		b, err2 := json.Marshal(meta)
@@ -190,9 +192,11 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 		meta := struct {
 			JobID string `json:"jobID"`
 			Type  string `json:"type"`
+			TS    string `json:"ts,omitempty"`
 		}{
 			JobID: jobID,
 			Type:  "META",
+			TS:    time.Now().Format(time.RFC3339),
 		}
 
 		b, err2 := json.Marshal(meta)
@@ -244,7 +248,7 @@ func (tes *TaskExactlyOnceState) AppendINLog(tupleID core.TupleID) {
 	rec := LogRecord{
 		Type:    "IN",
 		TupleID: &tupleID,
-		TS:      time.Now().Unix(),
+		TS:      time.Now().Format(time.RFC3339),
 	}
 	tes.appendRecord(rec)
 }
@@ -257,7 +261,7 @@ func (tes *TaskExactlyOnceState) AppendOUTLog(tupleID core.TupleID, tupleData co
 		TupleID:   &tupleID,
 		TupleData: &tupleData,
 		Acked:     acked,
-		TS:        time.Now().Unix(),
+		TS:        time.Now().Format(time.RFC3339),
 	}
 	tes.appendRecord(rec)
 }
@@ -269,17 +273,25 @@ func (tes *TaskExactlyOnceState) AppendACKLog(tupleID core.TupleID) {
 	rec := LogRecord{
 		Type:    "ACK",
 		TupleID: &tupleID,
-		TS:      time.Now().Unix(),
+		TS:      time.Now().Format(time.RFC3339),
+	}
+	tes.appendRecord(rec)
+}
+
+func (tes *TaskExactlyOnceState) AppendINEOSLog() {
+	rec := LogRecord{
+		Type: "IN_EOS",
+		TS:   time.Now().Format(time.RFC3339),
 	}
 	tes.appendRecord(rec)
 }
 
 // AppendEOSLog appends an "EOS" record to the HyDFS log to mark that
 // this task has emitted EOS downstream.
-func (tes *TaskExactlyOnceState) AppendEOSLog() {
+func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 	rec := LogRecord{
-		Type: "EOS",
-		TS:   time.Now().Unix(),
+		Type: "OUT_EOS",
+		TS:   time.Now().Format(time.RFC3339),
 	}
 	tes.appendRecord(rec)
 }
