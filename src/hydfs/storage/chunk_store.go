@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -69,7 +70,7 @@ func writeChunk(chunksDir string, data []byte) (string, int64, error) {
 	if err := os.Rename(tmp, final); err != nil { // rename temp file to chunkID
 		return "", 0, err
 	}
-	fmt.Print("Renamed file!")
+	log.Print("[chunk_store] Renamed file!\n")
 	return chunkID, int64(len(data)), nil
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#set -euo pipefail
+set -euo pipefail
 
 echo "=== VM setup starting ==="
 
@@ -46,12 +46,12 @@ fi
 ssh-add "$SSH_KEY"
 
 # ---------------------------
-# 4) Clone or refresh repo in /home/mp3
+# 4) Clone or refresh repo in /home/mp4
 # ---------------------------
 echo "[4/4] Cloning/updating repo..."
-TARGET_DIR="/home/mp3"
-REPO_DIR="hydfs-g33"
-REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
+TARGET_DIR="/home/mp4"
+REPO_DIR="rainstorm-g33"
+REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/rainstorm-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"
 sudo chmod 777 "$TARGET_DIR"

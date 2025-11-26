@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"os"
+	"rainstorm-g33/rainstorm/core"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,12 @@ const (
 
 // Full, node-local config (bootstrap + cluster knobs).
 type Config struct {
+	// ------------- Rainstorm configuration ---------------
+	RainstormHTTP        string               `json:"rainstorm_http"`          // ":15000" or "ip:port"
+	RainstormConfig      core.RainstormConfig `json:"rainstorm_config"`        // rainstorm job config
+	RainstormBinaryDir   string               `json:"rainstorm_binary_dir"`    // directory for rainstorm operator binaries
+	RainstormLocalLogDir string               `json:"rainstorm_local_log_dir"` // directory for rainstorm local logs on worker VMs
+	RainstormDatasetDir  string               `json:"rainstorm_dataset_dir"`   // directory for rainstorm datasets
 
 	// ------------- HyDFS configuration -----------------
 
@@ -75,11 +83,30 @@ type ConfigDTO struct {
 func Defaults() Config {
 
 	return Config{
+		// ------------- Rainstorm configuration ---------------
+		RainstormHTTP: ":15000",
+		RainstormConfig: core.RainstormConfig{
+			NStages:            3,
+			NTasksPerStage:     5,
+			RainstormSourceDir: "/rainstorm_file_store",
+			HydfsDestFileName:  "rainstorm_output.txt",
+			JobConfig: core.JobConfig{
+				Stages:       make(map[int]core.StageConfig),
+				ExactlyOnce:  true,
+				Autoscale:    false,
+				InputRate:    100,
+				LowWatermark: 50,
+			},
+		},
+		RainstormBinaryDir:   "/binaries",
+		RainstormLocalLogDir: "/rainstorm_local_logs",
+		RainstormDatasetDir:  "/rainstorm-g33/rainstorm_dataset",
+
 		// ------------- HyDFS configuration -----------------
 		HydfsHTTP:         ":10010",
 		HydfsFileDir:      "/hydfs_file_store",
 		LocalFileDir:      "/local_file_store",
-		DatasetDir:        "/hydfs-g33/dataset",
+		DatasetDir:        "/rainstorm-g33/dataset",
 		ReplicationFactor: 3,
 		IsCtlClient:       false,
 
@@ -183,6 +210,33 @@ func ValidateClusterParams(c *Config) error {
 func LoadFromFlags() (Config, error) {
 	def := Defaults()
 
+	// rainstorm flags
+	flag.StringVar(&def.RainstormHTTP, "rainstorm-http", def.RainstormHTTP, "Rainstorm HTTP addr (:port or ip:port)")
+	flag.IntVar(&def.RainstormConfig.NStages, "n-stages", def.RainstormConfig.NStages, "number of stages in the dataflow")
+	flag.IntVar(&def.RainstormConfig.NTasksPerStage, "n-tasks-per-stage", def.RainstormConfig.NTasksPerStage, "number of tasks per stage")
+	// parse stage config map from string
+	flag.Func("stage-config-map",
+		"stage configs, e.g. \"stage0 source 100 200 stage1 map x2 stage2 sink\"",
+		func(s string) error {
+			m, err := ParseStageConfigMap(s)
+			if err != nil {
+				return err
+			}
+			// merge/overwrite into def.StageConfigMap
+			maps.Copy(def.RainstormConfig.JobConfig.Stages, m)
+			return nil
+		})
+
+	flag.StringVar(&def.RainstormConfig.RainstormSourceDir, "rainstorm-source-dir", def.RainstormConfig.RainstormSourceDir, "directory for rainstorm source files")
+	flag.StringVar(&def.RainstormBinaryDir, "rainstorm-binary-dir", def.RainstormBinaryDir, "directory for rainstorm operator binaries")
+	flag.StringVar(&def.RainstormLocalLogDir, "rainstorm-local-log-dir", def.RainstormLocalLogDir, "directory for rainstorm local logs on worker VMs")
+	flag.StringVar(&def.RainstormConfig.HydfsDestFileName, "hydfs-dest-file-name", def.RainstormConfig.HydfsDestFileName, "destination filename in hydfs for rainstorm output")
+	flag.BoolVar(&def.RainstormConfig.JobConfig.ExactlyOnce, "exactly-once", def.RainstormConfig.JobConfig.ExactlyOnce, "whether to use exactly-once processing")
+	flag.BoolVar(&def.RainstormConfig.JobConfig.Autoscale, "autoscale", def.RainstormConfig.JobConfig.Autoscale, "whether to enable autoscaling")
+	flag.IntVar(&def.RainstormConfig.JobConfig.InputRate, "input-rate", def.RainstormConfig.JobConfig.InputRate, "input rate (tuples/sec) for source stage")
+	flag.IntVar(&def.RainstormConfig.JobConfig.LowWatermark, "low-watermark", def.RainstormConfig.JobConfig.LowWatermark, "low watermark for autoscaling")
+	flag.IntVar(&def.RainstormConfig.JobConfig.HighWatermark, "high-watermark", def.RainstormConfig.JobConfig.HighWatermark, "high watermark for autoscaling")
+
 	// hydfs flags
 	flag.StringVar(&def.HydfsHTTP, "hydfs-http", def.HydfsHTTP, "HyDFS HTTP addr (:port or ip:port)")
 	flag.StringVar(&def.HydfsFileDir, "hydfs-file-dir", def.HydfsFileDir, "directory for storing files on hydfs nodes")
@@ -214,14 +268,20 @@ func LoadFromFlags() (Config, error) {
 
 	if def.Env == "dev" {
 		def.SelfAddr = "127.0.0.1" + def.BindAddr
+		def.RainstormConfig.RainstormSourceDir = "../" + def.BindAddr[1:] + def.RainstormConfig.RainstormSourceDir
+		def.RainstormBinaryDir = "../" + def.BindAddr[1:] + def.RainstormBinaryDir
 		def.HydfsFileDir = "../" + def.BindAddr[1:] + def.HydfsFileDir
 		def.LocalFileDir = "../" + def.BindAddr[1:] + def.LocalFileDir
 	} else {
 		hostname, _ := os.Hostname()
 		def.SelfAddr = hostname + def.BindAddr
-		def.HydfsFileDir = "/home/mp3" + def.HydfsFileDir
-		def.LocalFileDir = "/home/mp3" + def.LocalFileDir
-		def.DatasetDir = "/home/mp3" + def.DatasetDir
+		def.RainstormConfig.RainstormSourceDir = "/home/mp4" + def.RainstormConfig.RainstormSourceDir
+		def.RainstormDatasetDir = "/home/mp4" + def.RainstormDatasetDir
+		def.RainstormLocalLogDir = "/home/mp4" + def.RainstormLocalLogDir
+		def.RainstormBinaryDir = "/home/mp4" + def.RainstormBinaryDir
+		def.HydfsFileDir = "/home/mp4" + def.HydfsFileDir
+		def.LocalFileDir = "/home/mp4" + def.LocalFileDir
+		def.DatasetDir = "/home/mp4" + def.DatasetDir
 	}
 
 	// apply selected mode
@@ -391,3 +451,77 @@ func (c *Config) BumpAndApplyLocal(dto ConfigDTO) (bool, error) {
 	}
 	return c.ApplyDTO(dto)
 }
+
+// parseStageConfigMap parses a stage config map from a string input.
+// The input format is expected to be:
+// "stage0 operator arg1 arg2 ... stage1 operator arg1 arg2 ..."
+// For example:
+// "stage0 filter 100 200 stage1 map x2 stage2 aggregate"
+func ParseStageConfigMap(input string) (map[int]core.StageConfig, error) {
+	result := make(map[int]core.StageConfig)
+
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return result, nil // empty map is fine
+	}
+
+	tokens := strings.Fields(input)
+	i := 0
+	for i < len(tokens) {
+		tok := tokens[i]
+
+		if !strings.HasPrefix(tok, "stage") {
+			return nil, fmt.Errorf("expected token starting with 'stage', got %q", tok)
+		}
+
+		stageStr := strings.TrimPrefix(tok, "stage")
+		stageIdx, err := strconv.Atoi(stageStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid stage index in token %q: %w", tok, err)
+		}
+
+		// We must have at least one more token for the operator.
+		if i+1 >= len(tokens) {
+			return nil, fmt.Errorf("missing operator after %q", tok)
+		}
+
+		operator := tokens[i+1]
+		i += 2
+
+		args := []string{}
+		for i < len(tokens) && !strings.HasPrefix(tokens[i], "stage") {
+			args = append(args, tokens[i])
+			i++
+		}
+
+		if _, exists := result[stageIdx]; exists {
+			return nil, fmt.Errorf("duplicate config for stage %d", stageIdx)
+		}
+
+		result[stageIdx] = core.StageConfig{
+			Operator: operator,
+			Args:     args,
+		}
+	}
+
+	return result, nil
+}
+
+// Output:
+// cfg.StageConfigMap[0] = StageConfig{
+//     Operator: "./filter",
+//     Args:     []string{"10", "20"},
+//     NumTasks: 3,
+// }
+
+// cfg.StageConfigMap[1] = StageConfig{
+//     Operator: "./map",
+//     Args:     []string{"foo", "bar"},
+//     NumTasks: 3,
+// }
+
+// cfg.StageConfigMap[2] = StageConfig{
+//     Operator: "./aggregate",
+//     Args:     []string{},
+//     NumTasks: 3,
+// }

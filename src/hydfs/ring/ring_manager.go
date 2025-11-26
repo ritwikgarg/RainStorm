@@ -3,10 +3,12 @@ package ring
 import (
 	"context"
 	"fmt"
-	ascii_ring "hydfs-g33/hydfs/utils"
-	ids "hydfs-g33/hydfs/utils"
-	store "hydfs-g33/membership/store"
-	generic_utils "hydfs-g33/utils"
+	"log"
+	ascii_ring "rainstorm-g33/hydfs/utils"
+	ids "rainstorm-g33/hydfs/utils"
+	nodeid "rainstorm-g33/membership/node"
+	store "rainstorm-g33/membership/store"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 )
 
@@ -24,13 +26,18 @@ func NewManager(ctx context.Context, st *store.Store, rf int) *Manager {
 	events, cancel := st.Subscribe(ctx, 32) // buffered; non-blocking
 	m.cancel = cancel
 
-	// initial build
-	m.UpdateRingFromMembership(st)
+	// initial build from the bootstrap event
+	firstEv, ok := <-events
+	if !ok {
+		// store closed or context cancelled; nothing to do
+		return m
+	}
+	m.UpdateRingFromMembership(firstEv.Members, firstEv.SelfID)
 
 	// Keeps running in the background to update ring on membership changes
 	go func() {
-		for range events {
-			m.UpdateRingFromMembership(st)
+		for ev := range events {
+			m.UpdateRingFromMembership(ev.Members, ev.SelfID)
 		}
 	}()
 	return m
@@ -43,10 +50,7 @@ func (m *Manager) SetMover(hm *HTTPMover) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) UpdateRingFromMembership(st *store.Store) {
-	// Snapshot membership and identify self
-	list, selfID := st.Snapshot()
-
+func (m *Manager) UpdateRingFromMembership(list []store.MemberEntry, selfID nodeid.NodeID) {
 	// Build new ring + locate "self" as a ring.Node
 	nodes := make([]Node, 0, len(list))
 	var selfNode *Node
@@ -73,7 +77,7 @@ func (m *Manager) UpdateRingFromMembership(st *store.Store) {
 	httpMover := m.mover // read the mover under the same lock
 	m.mu.Unlock()
 
-	fmt.Printf("[ring] updated: %d nodes\n", newRing.Len())
+	log.Printf("[ring] updated: %d nodes\n", newRing.Len())
 
 	// Pretty print ring
 	nodeIPs := make([]string, 0, newRing.Len())
@@ -98,18 +102,18 @@ func (m *Manager) UpdateRingFromMembership(st *store.Store) {
 
 	// Log the plan so you can see what would happen
 	for _, p := range localPlan.Pushes {
-		fmt.Printf("[rebalance] PUSH  %s -> %s  range %s  (%s)\n",
+		log.Printf("[rebalance] PUSH  %s -> %s  range %s  (%s)\n",
 			p.From.NodeID.NodeIDToString(), p.To.NodeID.NodeIDToString(), p.Range, p.Note)
 	}
 	for _, g := range localPlan.GCs {
-		fmt.Printf("[rebalance] GC    on %s      range %s  (%s)\n",
+		log.Printf("[rebalance] GC    on %s      range %s  (%s)\n",
 			g.On.NodeID.NodeIDToString(), g.Range, g.Note)
 	}
 
 	// If a mover is installed, execute the plan now (pushes -> GCs).
 	if httpMover != nil {
 		if err := rm.ExecuteLocal(httpMover, localPlan); err != nil {
-			fmt.Printf("[rebalance] error: %v\n", err)
+			log.Printf("[rebalance] error: %v\n", err)
 		}
 	}
 }

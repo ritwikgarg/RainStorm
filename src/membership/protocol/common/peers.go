@@ -3,8 +3,8 @@ package common
 
 import (
 	"fmt"
-	nodeid "hydfs-g33/membership/node"
-	"hydfs-g33/membership/store"
+	nodeid "rainstorm-g33/membership/node"
+	"rainstorm-g33/membership/store"
 )
 
 //// NextPeer returns a random peer address string (e.g., "10.0.0.2:5000").

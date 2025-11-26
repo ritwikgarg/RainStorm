@@ -3,11 +3,10 @@ package store
 
 import (
 	"fmt"
-	"hydfs-g33/config"
-	nodeid "hydfs-g33/membership/node"
-	colors "hydfs-g33/membership/utils"
-	generic_utils "hydfs-g33/utils"
 	"log"
+	"rainstorm-g33/config"
+	nodeid "rainstorm-g33/membership/node"
+	generic_utils "rainstorm-g33/utils"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,16 +94,7 @@ func New(self nodeid.NodeID, cfg config.Config) *Store {
 func (s *Store) Snapshot() (list []MemberEntry, selfID nodeid.NodeID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entryMap := s.entries
-	list = make([]MemberEntry, 0, len(entryMap))
-	for _, entry := range entryMap { // entry is a pointer
-		if entry.ID == s.selfID && entry.State != StateLeft {
-			// Set last uptime for self entry to time.Now() before sending out membership list
-			entry.LastUpdate = time.Now()
-		}
-		list = append(list, *entry) // dereferencing pointer to copy value
-	}
-	return list, s.selfID
+	return s.SnapshotWithoutLock()
 }
 
 func (s *Store) SnapshotWithoutLock() (list []MemberEntry, selfID nodeid.NodeID) {
@@ -182,18 +172,18 @@ func (s *Store) apply(incomingNodeID nodeid.NodeID, incomingIncNumber uint64, st
 			s.version++
 			switch state {
 			case StateSuspect:
-				log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+				log.Printf(generic_utils.Orange+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, state.StateToString(), *entry)
 			case StateFailed:
-				log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+				log.Printf(generic_utils.Red+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, state.StateToString(), *entry)
 			case StateLeft:
 				// Update ring when a member voluntarily leaves
 				// list, _ := s.SnapshotWithoutLock()
 				// ring.UpdateRingFromMembership(list)
 				s.notifyLocked("Member Left: updating ring")
 
-				log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+				log.Printf(generic_utils.Cyan+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, state.StateToString(), *entry)
 			default:
-				log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, state.StateToString(), *entry)
+				log.Printf(generic_utils.Underline+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, state.StateToString(), *entry)
 			}
 		}
 	} else {
@@ -212,9 +202,11 @@ func (s *Store) ApplyLocked(incomingNodeID nodeid.NodeID, incomingIncNumber uint
 func (s *Store) RemoveEntry(incomingNodeID nodeid.NodeID) {
 	lookupKey := incomingNodeID.EP.EndpointToString()
 	if entry, ok := s.entries[lookupKey]; ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		delete(s.entries, lookupKey)
 		s.version++
-		log.Print(colors.DarkRed+("Entry deleted: "), *entry, "\n"+colors.Reset)
+		log.Print(generic_utils.DarkRed+("Entry deleted: "), *entry, "\n"+generic_utils.Reset)
 		s.PrintSnapshot()
 
 		// Update ring on member removal
@@ -247,7 +239,7 @@ func (s *Store) selfBumpIncarnation() {
 		entry.Incarnation++
 		entry.LastUpdate, entry.State = time.Now(), StateAlive // Refuting suspicion, mark self as Alive
 		s.version++
-		log.Print((colors.Pink + "SelfBumpIncarnation: new incarnation: "), entry, "\n"+colors.Reset)
+		log.Print((generic_utils.Pink + "SelfBumpIncarnation: new incarnation: "), entry, "\n"+generic_utils.Reset)
 	} else {
 		log.Print("Self entry not found \n")
 	}
@@ -330,7 +322,7 @@ func (s *Store) updateMemberEntry(incomingMemberEntry MemberEntry) {
 		}
 	} else {
 		// New entry, add it to the membership list
-		log.Print(colors.Yellow+"New entry, adding to membership list", incomingMemberEntry, "\n"+colors.Reset)
+		log.Print(generic_utils.Yellow+"New entry, adding to membership list", incomingMemberEntry, "\n"+generic_utils.Reset)
 		// incomingMemberEntry.LastUpdate = time.Now()
 		s.entries[lookupKey] = &incomingMemberEntry
 		s.version++
@@ -364,7 +356,7 @@ func (s *Store) Reconfigure(newConfig config.Config) {
 func (s *Store) PrintTable(tag string) {
 	//membershipList, _ := s.Snapshot()
 	//list := membershipList
-	//log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	//log.Printf(generic_utils.Purple + "-----------------------------------------------------------------------")
 	//log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
 	//for _, m := range list {
 	//	log.Printf("  %s  inc=%d  state=%v  at=%s\n",
@@ -373,12 +365,12 @@ func (s *Store) PrintTable(tag string) {
 	//if len(list) == 0 {
 	//	log.Println("  (empty)")
 	//}
-	//log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+	//log.Printf("-----------------------------------------------------------------------\n" + generic_utils.Reset)
 
 }
 
 func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
-	//log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	//log.Printf(generic_utils.Purple + "-----------------------------------------------------------------------")
 	//log.Printf("== %s @ %s ==\n", tag, time.Now().Format("2006-01-02 15:04:05"))
 	//for _, m := range list {
 	//	log.Printf("  %s  inc=%d  state=%v  at=%s\n",
@@ -387,7 +379,7 @@ func (s *Store) PrintMemberEntry(list []MemberEntry, tag string) {
 	//if len(list) == 0 {
 	//	log.Println("  (empty)")
 	//}
-	//log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+	//log.Printf("-----------------------------------------------------------------------\n" + generic_utils.Reset)
 
 }
 
@@ -398,7 +390,7 @@ func (s *Store) PrintSnapshot() {
 		membershipList = append(membershipList, *entry) // dereferencing pointer to copy value
 	}
 
-	log.Printf(colors.Purple + "-----------------------------------------------------------------------")
+	log.Printf(generic_utils.Purple + "-----------------------------------------------------------------------")
 	log.Printf("== %s @ %s  -> Total Count: %d ==\n", "Membership Table", time.Now().Format("2006-01-02 15:04:05"), len(membershipList))
 	for _, m := range membershipList {
 		log.Printf("  %s  inc=%d  state=%v  at=%s\n",
@@ -407,7 +399,7 @@ func (s *Store) PrintSnapshot() {
 	if len(membershipList) == 0 {
 		log.Println("  (empty)")
 	}
-	log.Printf("-----------------------------------------------------------------------\n" + colors.Reset)
+	log.Printf("-----------------------------------------------------------------------\n" + generic_utils.Reset)
 
 }
 
@@ -415,13 +407,13 @@ func (s *Store) PrintStateChange(prev, next MemberEntry) {
 	if prev.State != next.State {
 		switch next.State {
 		case StateSuspect:
-			log.Printf(colors.Orange+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+			log.Printf(generic_utils.Orange+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, next.State.StateToString(), next)
 		case StateFailed:
-			log.Printf(colors.Red+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+			log.Printf(generic_utils.Red+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, next.State.StateToString(), next)
 		case StateLeft:
-			log.Printf(colors.Cyan+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+			log.Printf(generic_utils.Cyan+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, next.State.StateToString(), next)
 		default:
-			log.Printf(colors.Underline+"Apply: %s updated existing entry: %+v\n"+colors.Reset, next.State.StateToString(), next)
+			log.Printf(generic_utils.Underline+"Apply: %s updated existing entry: %+v\n"+generic_utils.Reset, next.State.StateToString(), next)
 		}
 
 		s.PrintSnapshot()

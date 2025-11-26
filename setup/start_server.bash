@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#set -euo pipefail
+set -euo pipefail
 
 echo "=== Starting app in tmux ==="
 
@@ -40,9 +40,9 @@ fi
 # ---------------------------
 # 2) Ensure repo is current
 # ---------------------------
-TARGET_DIR="/home/mp3"
-REPO_DIR="hydfs-g33"
-REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/hydfs-g33.git"
+TARGET_DIR="/home/mp4"
+REPO_DIR="rainstorm-g33"
+REPO_URL="git@gitlab.engr.illinois.edu:distributed-systems/rainstorm-g33.git"
 
 sudo mkdir -p "$TARGET_DIR"
 sudo chmod 777 "$TARGET_DIR"
@@ -62,8 +62,8 @@ git checkout -f main || true
 # ---------------------------
 # 3) Start tmux session for running the main daemon
 # ---------------------------
-TMUX_SESSION="cs-425-shared-mp3"
-TMUX_SOCKET="/tmp/tmux-cs-425-mp3.sock"
+TMUX_SESSION="cs-425-shared-mp4"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp4.sock"
 SRC_DIR="$TARGET_DIR/$REPO_DIR/src/main"
 
 echo "Killing any prior tmux server (if present)..."
@@ -76,11 +76,11 @@ if [[ "$FQDN" == "fa25-cs425-3301.cs.illinois.edu" ]]; then
   echo "This is the introducer node."
 #   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
   sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run main.go -is-introducer 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run main.go -is-introducer -stage-config-map 'stage0 echo-wrapper 100 200 stage1 echo-wrapper x2 stage2 echo-wrapper' 2>&1 | tee out.log"
 else
   echo "This is a regular node; connecting to introducer."
   sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run main.go -introducer=fa25-cs425-3301.cs.illinois.edu:6000 -stage-config-map 'stage0 echo-wrapper 100 200 stage1 echo-wrapper x2 stage2 echo-wrapper' 2>&1 | tee out.log"
 #   sudo env "PATH=$PATH" tmux -S "$TMUX_SOCKET" new-session -d -s "$TMUX_SESSION" \
 fi
 
@@ -89,10 +89,23 @@ echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
 
 
 # ---------------------------
+# 3.5) Give execution permissions to binaries and copy to /home/mp4/binaries
+# ---------------------------
+BINARIES_DIR="$TARGET_DIR/$REPO_DIR/src/rainstorm/binaries"
+echo "Setting execution permissions for binaries in $BINARIES_DIR..."
+sudo chmod +x "$BINARIES_DIR"/* || true
+# Create destination directory if it doesn't exist
+sudo mkdir -p /home/mp4/binaries
+echo "Copying binaries to /home/mp4/binaries..."
+sudo cp "$BINARIES_DIR"/* /home/mp4/binaries/ || true
+echo "Setup complete."
+
+
+# ---------------------------
 # 4) Start tmux session for running the ctl daemon
 # ---------------------------
-TMUX_SESSION="cs-425-shared-mp3-ctl"
-TMUX_SOCKET="/tmp/tmux-cs-425-mp3-ctl.sock"
+TMUX_SESSION="cs-425-shared-mp4-ctl"
+TMUX_SOCKET="/tmp/tmux-cs-425-mp4-ctl.sock"
 SRC_DIR="$TARGET_DIR/$REPO_DIR/src/ctl"
 
 echo "Killing any prior tmux server (if present)..."
@@ -101,7 +114,9 @@ sudo tmux -S "$TMUX_SOCKET" kill-server 2>/dev/null || true
 echo "Creating new tmux session: $TMUX_SESSION"
 
 sudo tmux -S $TMUX_SOCKET new-session -d -s $TMUX_SESSION \
-    "cd '$SRC_DIR' && go run hydfsctl_daemon.go -is-ctl-client 2>&1 | tee out.log"
+    "cd '$SRC_DIR' && go run rainstormctl_daemon.go -is-ctl-client 2>&1 | tee out.log"
 
 echo "Tmux session '$TMUX_SESSION' created."
 echo "Attach with: sudo tmux -S $TMUX_SOCKET attach -t $TMUX_SESSION"
+
+

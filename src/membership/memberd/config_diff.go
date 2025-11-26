@@ -1,5 +1,5 @@
 // daemon/config_diff.go
-package daemon
+package membership_daemon
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"hydfs-g33/config"
+	"rainstorm-g33/config"
 )
 
 const (

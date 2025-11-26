@@ -5,11 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"hydfs-g33/config"
-	"hydfs-g33/hydfs/cmd/server"
-	"hydfs-g33/hydfs/ring"
-	"hydfs-g33/hydfs/storage"
-	generic_utils "hydfs-g33/utils"
 	"io"
 	"log"
 	"math/rand"
@@ -17,6 +12,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"rainstorm-g33/config"
+	"rainstorm-g33/hydfs/cmd/server"
+	"rainstorm-g33/hydfs/ring"
+	"rainstorm-g33/hydfs/storage"
+	"rainstorm-g33/rainstorm/core"
+	generic_utils "rainstorm-g33/utils"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,7 +104,237 @@ func ensureHTTPBase(addr string) string {
 	return "http://" + addr
 }
 
-// ---------- commands ----------
+func parseRainstormArgs(args []string) (*core.RainstormConfig, error) {
+	if len(args) < 2 {
+		return nil, fmt.Errorf("RainStorm: missing Nstages and Ntasks_per_stage")
+	}
+
+	if len(args) < 3 {
+		return nil, fmt.Errorf("RainStorm: usage: RainStorm <Nstages> <Ntasks_per_stage> -stage-config-map '<...>' <src_dir> <dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>")
+	}
+
+	// args[0] is "RainStorm"
+	nStages, err := strconv.Atoi(args[1])
+	if err != nil || nStages <= 0 {
+		return nil, fmt.Errorf("RainStorm: invalid Nstages %q", args[1])
+	}
+
+	nTasksPerStage, err := strconv.Atoi(args[2])
+	if err != nil || nTasksPerStage <= 0 {
+		return nil, fmt.Errorf("RainStorm: invalid Ntasks_per_stage %q", args[2])
+	}
+
+	// Find -stage-config-map
+	stageCfgStr := ""
+	stageFlagIdx := -1
+	for i := 3; i < len(args); i++ {
+		if args[i] == "-stage-config-map" {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("RainStorm: -stage-config-map requires a value")
+			}
+			stageFlagIdx = i
+			stageCfgStr = args[i+1]
+			break
+		}
+	}
+	if stageFlagIdx == -1 {
+		return nil, fmt.Errorf("RainStorm: missing -stage-config-map")
+	}
+
+	// Everything after the stage-config-map value is the tail:
+	// <src_dir> <dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
+	tailStart := stageFlagIdx + 2
+	tail := args[tailStart:]
+	if len(tail) != 7 {
+		return nil, fmt.Errorf("RainStorm: expected 7 trailing params after -stage-config-map, got %d", len(tail))
+	}
+
+	srcFileName := tail[0]
+	destFile := tail[1]
+
+	exactlyOnce, err := strconv.ParseBool(tail[2])
+	if err != nil {
+		return nil, fmt.Errorf("RainStorm: invalid exactly_once %q", tail[2])
+	}
+
+	autoscale, err := strconv.ParseBool(tail[3])
+	if err != nil {
+		return nil, fmt.Errorf("RainStorm: invalid autoscale_enabled %q", tail[3])
+	}
+
+	inputRate, err := strconv.Atoi(tail[4])
+	if err != nil || inputRate < 0 {
+		return nil, fmt.Errorf("RainStorm: invalid INPUT_RATE %q", tail[4])
+	}
+
+	lowW, err := strconv.Atoi(tail[5])
+	if err != nil {
+		return nil, fmt.Errorf("RainStorm: invalid low watermark %q", tail[5])
+	}
+	highW, err := strconv.Atoi(tail[6])
+	if err != nil {
+		return nil, fmt.Errorf("RainStorm: invalid high watermark %q", tail[6])
+	}
+
+	// Parse the stage config map string using your existing parser.
+	m, err := config.ParseStageConfigMap(stageCfgStr)
+	if err != nil {
+		return nil, fmt.Errorf("RainStorm: parse stage-config-map: %w", err)
+	}
+
+	// ---- VALIDATION: stages vs NStages ----
+
+	if len(m) != nStages {
+		return nil, fmt.Errorf("RainStorm: stage-config-map defines %d stages but Nstages=%d", len(m), nStages)
+	}
+
+	// Ensure we have stages 0..NStages-1 with no gaps.
+	for s := 0; s < nStages; s++ {
+		if _, ok := m[s]; !ok {
+			return nil, fmt.Errorf("RainStorm: stage-config-map missing config for stage%d", s)
+		}
+	}
+
+	return &core.RainstormConfig{
+		NStages:                 nStages,
+		NTasksPerStage:          nTasksPerStage,
+		RainstormSourceFileName: srcFileName,
+		HydfsDestFileName:       destFile,
+		JobConfig: core.JobConfig{
+			Stages:        m,
+			ExactlyOnce:   exactlyOnce,
+			Autoscale:     autoscale,
+			InputRate:     inputRate,
+			LowWatermark:  lowW,
+			HighWatermark: highW,
+		},
+	}, nil
+}
+
+// ---------- Rainstorm commands ----------
+
+// start_rainstorm <Nstages> <Ntasks_per_stage> -stage-config-map '<...>' <src_dir> <dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
+func (c *client) cmdStartRainstorm(config *core.RainstormConfig) error {
+	// Implement the command to start the Rainstorm job using the provided config.
+	base := ensureHTTPBase(c.cfg.RainstormHTTP)
+	u := fmt.Sprintf("%s/user/start_rainstorm", base)
+
+	// Encode config as JSON
+	data, err := json.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to encode config: %w", err)
+	}
+
+	// Send HTTP POST
+	resp, err := c.http.Post(u, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to send start_rainstorm request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("RainStorm: start_rainstorm failed: %s", strings.TrimSpace(string(b)))
+	}
+
+	// Print response
+	var startedWithConfig core.RainstormConfig
+	if err := json.NewDecoder(resp.Body).Decode(&startedWithConfig); err != nil {
+		return fmt.Errorf("RainStorm: failed to decode start_rainstorm response: %w", err)
+	}
+	fmt.Printf("RainStorm: started with config: \n")
+
+	// Pretty-print the config
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(startedWithConfig); err != nil {
+		return fmt.Errorf("RainStorm: failed to encode start_rainstorm response: %w", err)
+	}
+
+	return nil
+}
+
+// GET /user/task_map
+func (c *client) cmdListTasks() error {
+
+	base := ensureHTTPBase(c.cfg.RainstormHTTP)
+	u := fmt.Sprintf("%s/user/task_map", base)
+
+	resp, err := c.http.Get(u)
+	if err != nil {
+		return fmt.Errorf("failed to get task map: %w", err)
+	}
+
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("failed to get task map: %s", strings.TrimSpace(string(b)))
+	}
+	// Decode JSON response
+	var taskMap core.TaskMapPayload
+	if err := json.NewDecoder(resp.Body).Decode(&taskMap); err != nil {
+		return fmt.Errorf("failed to decode task map response: %w", err)
+	}
+
+	// Print task map
+	fmt.Println("Task Map: Version ", taskMap.TaskMapVersion)
+	for stage, tasks := range taskMap.TaskMap {
+		fmt.Printf("  Stage %d:\n", stage)
+		for taskID, workerInfo := range tasks {
+			fmt.Printf("    Task %d: | VM : %s | PID : %d | Operator: %s | Argument: %s | Local Log File: %s\n",
+				taskID, generic_utils.ResolveDNSFromIP(workerInfo.NodeID.NodeIDToString()), workerInfo.ProcessID, taskMap.Stages[stage].Operator, taskMap.Stages[stage].Args, workerInfo.LocalLogFileName)
+		}
+	}
+
+	return nil
+}
+
+func (c *client) cmdKillTask(vmAddr, pid string) error {
+	// Implement the command to kill a task on a specific VM.
+	base := ensureHTTPBase(c.cfg.RainstormHTTP)
+	// Send vmAddr and pid as Request Body
+	var req core.KillTaskRequestFromUser
+	req.VMAddr = vmAddr
+	req.PID = pid
+
+	u := fmt.Sprintf("%s/user/kill_task", base)
+
+	// Send request body as JSON
+	data, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to encode kill_task request: %w", err)
+	}
+
+	// Send HTTP POST
+	resp, err := c.http.Post(u, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("RainStorm: failed to send kill_task request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("RainStorm: kill_task failed: %s", strings.TrimSpace(string(b)))
+	}
+
+	// Print response
+	var killedTask core.KilledTaskResponse
+	if err := json.NewDecoder(resp.Body).Decode(&killedTask); err != nil {
+		return fmt.Errorf("RainStorm: failed to decode kill_task response: %w", err)
+	}
+	fmt.Printf("RainStorm: killed task: \n")
+
+	// Pretty-print the response
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(killedTask); err != nil {
+		return fmt.Errorf("RainStorm: failed to encode kill_task response: %w", err)
+	}
+
+	return nil
+}
+
+// ---------- HyDFS commands ----------
 
 // create <localfilename> <HyDFSfilename> <consistencyLevel(one|quorum|all)>
 // POST /v1/files/create_with_data?file_name=...&min_replies=...
@@ -253,6 +484,7 @@ func (c *client) cmdAppend(localFileName, hydfsName, consistencyLevel string) er
 	}
 	return nil
 }
+
 
 // get <HyDFSfilename> <localfilename> [consistency(one|quorum|all)]
 // GET /v1/user/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...
@@ -761,12 +993,12 @@ func main() {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 0, 1024), 1024*1024)
 
-	fmt.Println("hydfsctl (HTTP) REPL")
+	fmt.Println("RainStormCTL (HTTP) REPL")
 	fmt.Println("Type 'help' for commands. Ctrl+C or 'exit' to quit.")
 	fmt.Println("connected to", cli.cfg.HydfsHTTP)
 
 	for {
-		fmt.Print("\n\nhydfs> ")
+		fmt.Print("\nRainStorm> ")
 		if !in.Scan() {
 			break
 		}
@@ -782,6 +1014,12 @@ func main() {
 		case "help", "?":
 			fmt.Println(`
 Commands:
+  ------------------------- RainStorm Commands -------------------------
+  RainStorm <Nstages> <Ntasks_per_stage> -stage-config-map '<op1_exe> <op1_args> … <opNstages_exe> <opNstages_args>' <hydfs_src_filename> <hydfs_dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
+  list_tasks                                            - list all tasks in the system
+  kill_task                                         	- kill a specific task by its ID
+
+  --------------------------- HyDFS Commands ---------------------------
   create <localfilename> <HyDFSfilename>   				- upload and create atomically
   append <localfilename> <HyDFSfilename>   				- upload and append
   get <HyDFSfilename> <localfilename>      				- download to local path
@@ -794,6 +1032,61 @@ Commands:
   multicreate n <localfile> ... 				- create n HyDFS files by uploading multiple local files
   exit | quit
 `)
+
+		case "rainstorm":
+			config, err := parseRainstormArgs(args)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+				continue
+			}
+
+			config.RainstormSourceDir = cfg.RainstormConfig.RainstormSourceDir
+			// At this point spec is validated.
+			// You can print it or send it as a JobConfig to the leader.
+			fmt.Printf("Starting RainStorm job:\n")
+			fmt.Printf("  NStages        = %d\n", config.NStages)
+			fmt.Printf("  NTasksPerStage = %d\n", config.NTasksPerStage)
+			fmt.Printf("  SrcDir         = %s\n", config.RainstormSourceDir)
+			fmt.Printf("  SrcFile        = %s\n", config.RainstormSourceFileName)
+			fmt.Printf("  DestFile       = %s\n", config.HydfsDestFileName)
+			fmt.Printf("  ExactlyOnce    = %v\n", config.JobConfig.ExactlyOnce)
+			fmt.Printf("  Autoscale      = %v\n", config.JobConfig.Autoscale)
+			fmt.Printf("  InputRate      = %d\n", config.JobConfig.InputRate)
+			fmt.Printf("  LowWatermark   = %d\n", config.JobConfig.LowWatermark)
+			fmt.Printf("  HighWatermark  = %d\n", config.JobConfig.HighWatermark)
+
+			if err := cli.cmdStartRainstorm(config); err != nil {
+				fmt.Fprintln(os.Stderr, "error starting rainstorm job:", err)
+				continue
+			}
+
+		case "list_tasks":
+			if err := cli.cmdListTasks(); err != nil {
+				fmt.Fprintln(os.Stderr, "error listing tasks:", err)
+				continue
+			}
+
+		case "kill_task":
+			// kill_task <VMAddress> <PID>
+			if len(args) != 3 {
+				fmt.Println("usage: kill_task <VMAddress> <PID>")
+				continue
+			}
+			vmAddr := vmAddressMap[args[1]]
+			if vmAddr == "" {
+				fmt.Println("unknown VM address alias. valid aliases are:")
+				for alias := range vmAddressMap {
+					fmt.Println(" ", alias)
+				}
+				continue
+			}
+
+			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
+			if err := cli.cmdKillTask(vmAddr, args[2]); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+			}
+
+		// ----------------------- HyDFS commands -----------------------
 
 		case "create":
 			// allow: create <localFileName> <HyDFSFileName> [consistency]
@@ -894,7 +1187,6 @@ Commands:
 				continue
 			}
 
-			//vmAddr = vmAddr + cli.cfg.HydfsHTTP
 			fmt.Printf("Resolved VM address alias %q to %q\n", args[1], vmAddr)
 			if err := cli.cmdGetFromReplica(vmAddr, args[2], args[3]); err != nil {
 				fmt.Fprintln(os.Stderr, "error:", err)
