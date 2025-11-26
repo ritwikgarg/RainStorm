@@ -353,7 +353,7 @@ func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
 func (tes *TaskExactlyOnceState) startLogger() {
 	go func() {
 		const maxBatch = 100
-		const maxWait = 50 * time.Millisecond
+		const maxWait = 1000 * time.Millisecond
 
 		buf := &bytes.Buffer{}
 		ticker := time.NewTicker(maxWait)
