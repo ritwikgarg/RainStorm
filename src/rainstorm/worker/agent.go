@@ -274,10 +274,10 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 			if tes.CheckDuplicateTuple(req.Tuple.ID) {
 				log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping\n",
 					req.Tuple.ID, req.TaskID)
-				// Log IN record for this tuple.
-				tes.AppendINLog(req.Tuple.ID)
 				return nil
 			}
+			// Log IN record for this tuple.
+			tes.AppendINLog(req.Tuple.ID)
 		case core.EOS: // EOS tuple
 			// EOS tuples are not tracked for duplicates.
 			tes.AppendINEOSLog()
