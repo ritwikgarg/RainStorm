@@ -1188,7 +1188,7 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 	}
 }
 
-func (l *Leader) BroadcastEOSToNextStage() {
+func (l *Leader) BroadcastEOSToNextStage(tupleID core.TupleID) {
 	l.mu.Lock()
 
 	nextStage := 0
@@ -1196,7 +1196,7 @@ func (l *Leader) BroadcastEOSToNextStage() {
 	version := l.taskMapVersion.Load()
 	l.mu.Unlock()
 
-	l.httpClient.BroadcastEOSToNextStageTasks(nextStage, taskMapCopy, version)
+	l.httpClient.BroadcastEOSToNextStageTasks(tupleID, nextStage, taskMapCopy, version)
 }
 
 // logSourceOutput records the fact that the Source produced tuple t and

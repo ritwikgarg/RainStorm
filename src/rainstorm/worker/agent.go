@@ -352,11 +352,14 @@ func (a *Agent) handleTaskOutput(
 		destWorker core.WorkerInfo
 		ok         bool
 	)
-	if !lastStage && !isEOS {
-		taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
-		if !ok {
-			log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
-			return
+
+	if !isEOS { // EOS Tuple should not be routed and should be broadcasted instead
+		if !lastStage { // If last stage, no destination needed
+			taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
+			if !ok {
+				log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
+				return
+			}
 		}
 	}
 
@@ -423,7 +426,7 @@ func (a *Agent) handleTaskOutput(
 				from, nextStage)
 
 			// This will create fresh EOS tuples per downstream task.
-			go a.httpClient.BroadcastEOSToNextStageTasks(nextStage, taskMapCopy, version)
+			go a.httpClient.BroadcastEOSToNextStageTasks(updatedProducerInTupleID, nextStage, taskMapCopy, version)
 		} else {
 			// DATA tuple: normal hashed routing as before.
 			if destWorker.NodeID == self.NodeID {

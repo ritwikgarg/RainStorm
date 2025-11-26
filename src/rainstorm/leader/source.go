@@ -107,8 +107,15 @@ func (s *Source) run() {
 		time.Sleep(delay)
 	}
 
-	log.Printf("[source] reached end of source file %s, sending EOS to next stage\n", filePath)
-	s.leader.BroadcastEOSToNextStage()
+	tupledID := core.TupleID{
+		Stage:     -1,
+		TaskIndex: 0,
+		Seq:       atomic.AddUint64(&seq, 1),
+	}
+
+	log.Printf("[source] reached end of source file %s, sending EOS to next stage with tuple ID: %+v\n", filePath, tupledID)
+
+	s.leader.BroadcastEOSToNextStage(tupledID)
 
 	if err := scanner.Err(); err != nil {
 		log.Printf("[source] read error: %v", err)

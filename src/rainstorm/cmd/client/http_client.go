@@ -296,17 +296,13 @@ func (c *HTTPClient) BroadcastTaskMap(workers []core.WorkerInfo, taskMap map[int
 	}
 }
 
-func (c *HTTPClient) BroadcastEOSToNextStageTasks(nextStage int, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
+func (c *HTTPClient) BroadcastEOSToNextStageTasks(tupleID core.TupleID, nextStage int, taskMap map[int]map[int]core.WorkerInfo, taskMapVersion int64) {
 	log.Printf(generic_utils.Yellow + "[rainstorm-http-client] broadcasting EOS to next stage tasks\n" + generic_utils.Reset)
 	for tidx, worker := range taskMap[nextStage] {
 		// Send to each worker in separate goroutine
 		go func(w core.WorkerInfo) {
-			tid := core.TupleID{
-				Stage:     -1,
-				TaskIndex: 0,
-			}
 			t := core.Tuple{
-				ID:   tid,
+				ID:   tupleID,
 				Type: core.EOS,
 			}
 			forTaskID := core.TaskID{
