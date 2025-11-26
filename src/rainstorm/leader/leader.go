@@ -289,6 +289,7 @@ func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedR
 
 	if !l.JobInitialized {
 		log.Printf("[leader] HandleFinalStageTaskCompleted: job not initialized; ignoring for task=%+v\n", req.TaskID)
+		l.mu.Unlock()
 		return nil
 	}
 
@@ -297,6 +298,7 @@ func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedR
 	if req.TaskID.Stage != lastStage {
 		log.Printf("[leader] HandleFinalStageTaskCompleted: task=%+v is not in last stage (%d); ignoring\n",
 			req.TaskID, lastStage)
+		l.mu.Unlock()
 		return nil
 	}
 
@@ -308,6 +310,7 @@ func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedR
 	if l.finalStageCompleted[req.TaskID] {
 		log.Printf("[leader] HandleFinalStageTaskCompleted: duplicate completion report for task=%+v; ignoring\n",
 			req.TaskID)
+		l.mu.Unlock()
 		return nil
 	}
 
@@ -319,18 +322,19 @@ func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedR
 	log.Printf("[leader] final-stage progress: %d/%d tasks completed (just got completion from TaskID: %v)\n",
 		completed, totalFinalTasks, req.TaskID)
 
-	if completed < totalFinalTasks {
-		// Not all final-stage tasks are done yet.
+	// Decide under the lock whether we need to stop
+	shouldStop := (completed >= totalFinalTasks)
+
+	l.mu.Unlock()
+
+	if !shouldStop {
 		return nil
 	}
 
 	// All final-stage tasks finished → stop the job.
 	log.Printf("[leader] all %d final-stage tasks completed; stopping job\n", totalFinalTasks)
 
-	l.mu.Unlock()
-	err := l.StopJob()
-
-	if err != nil {
+	if err := l.StopJob(); err != nil {
 		log.Printf("[leader] StopJob failed after all final-stage tasks completed: %v\n", err)
 		return err
 	}
