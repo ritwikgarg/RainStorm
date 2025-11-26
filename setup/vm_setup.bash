@@ -46,13 +46,13 @@ hosts=(
   "fa25-cs425-3301.cs.illinois.edu"
   "fa25-cs425-3302.cs.illinois.edu"
   "fa25-cs425-3303.cs.illinois.edu"
-#   "fa25-cs425-3304.cs.illinois.edu"
-#   "fa25-cs425-3305.cs.illinois.edu"
-#   "fa25-cs425-3306.cs.illinois.edu"
-#   "fa25-cs425-3307.cs.illinois.edu"
-#   "fa25-cs425-3308.cs.illinois.edu"
-#   "fa25-cs425-3309.cs.illinois.edu"
-#   "fa25-cs425-3310.cs.illinois.edu"
+  "fa25-cs425-3304.cs.illinois.edu"
+  "fa25-cs425-3305.cs.illinois.edu"
+  "fa25-cs425-3306.cs.illinois.edu"
+  "fa25-cs425-3307.cs.illinois.edu"
+  "fa25-cs425-3308.cs.illinois.edu"
+  "fa25-cs425-3309.cs.illinois.edu"
+  "fa25-cs425-3310.cs.illinois.edu"
 )
 
 # --- stage the private key to a secure temp file (no encoding) ---
