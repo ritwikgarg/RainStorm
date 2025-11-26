@@ -330,21 +330,89 @@ func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
 	tes.logCh <- rec // blocks when buffer is full
 }
 
+// func (tes *TaskExactlyOnceState) startLogger() {
+// 	go func() {
+// 		for rec := range tes.logCh {
+// 			if tes.httpClient == nil {
+// 				log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+// 				continue
+// 			}
+// 			b, err := json.Marshal(rec)
+// 			if err != nil {
+// 				log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+// 				continue
+// 			}
+// 			b = append(b, '\n')
+// 			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+// 				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+// 			}
+// 		}
+// 	}()
+// }
+
 func (tes *TaskExactlyOnceState) startLogger() {
 	go func() {
-		for rec := range tes.logCh {
+		const maxBatch = 100
+		const maxWait = 50 * time.Millisecond
+
+		buf := &bytes.Buffer{}
+		ticker := time.NewTicker(maxWait)
+		defer ticker.Stop()
+
+		flush := func() {
+			if buf.Len() == 0 {
+				return
+			}
 			if tes.httpClient == nil {
 				log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
-				continue
+				buf.Reset()
+				return
 			}
-			b, err := json.Marshal(rec)
-			if err != nil {
-				log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
-				continue
-			}
-			b = append(b, '\n')
-			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, b); err != nil {
+			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, buf.Bytes()); err != nil {
 				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+			}
+			buf.Reset()
+		}
+
+		for {
+			select {
+			case rec, ok := <-tes.logCh:
+				if !ok {
+					flush()
+					return
+				}
+
+				// always write at least one
+				b, err := json.Marshal(rec)
+				if err != nil {
+					log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+					continue
+				}
+				buf.Write(b)
+				buf.WriteByte('\n')
+
+				// try to greedily drain more from the channel up to maxBatch
+				for i := 1; i < maxBatch; i++ {
+					select {
+					case rec2 := <-tes.logCh:
+						b2, err := json.Marshal(rec2)
+						if err != nil {
+							log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
+							continue
+						}
+						buf.Write(b2)
+						buf.WriteByte('\n')
+					default:
+						// channel empty for now
+						break
+					}
+				}
+
+				flush()
+
+			case <-ticker.C:
+				// periodic flush in case of low traffic
+				flush()
 			}
 		}
 	}()
