@@ -269,15 +269,17 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 
 	// EO: duplicate detection for consumer side.
 	if tes != nil {
-		if tes.CheckDuplicateTuple(req.Tuple.ID) {
-			log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping\n",
-				req.Tuple.ID, req.TaskID)
-			return nil
-		}
-		if req.Tuple.Type == core.Data {
-			// Log IN record for this tuple.
-			tes.AppendINLog(req.Tuple.ID)
-		} else if req.Tuple.Type == core.EOS {
+		switch req.Tuple.Type {
+		case core.Data: // DATA tuple
+			if tes.CheckDuplicateTuple(req.Tuple.ID) {
+				log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping\n",
+					req.Tuple.ID, req.TaskID)
+				// Log IN record for this tuple.
+				tes.AppendINLog(req.Tuple.ID)
+				return nil
+			}
+		case core.EOS: // EOS tuple
+			// EOS tuples are not tracked for duplicates.
 			tes.AppendINEOSLog()
 		}
 	}
