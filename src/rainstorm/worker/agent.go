@@ -277,10 +277,10 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 				return nil
 			}
 			// Log IN record for this tuple.
-			tes.AppendINLog(req.Tuple.ID)
+			// tes.AppendINLog(req.Tuple.ID)
 		case core.EOS: // EOS tuple
 			// EOS tuples are not tracked for duplicates.
-			tes.AppendINEOSLog()
+			// tes.AppendINEOSLog()
 		}
 	}
 
@@ -412,9 +412,9 @@ func (a *Agent) handleTaskOutput(
 				Value: newTuple.Value,
 			}
 			tes.MarkTuplePending(newTuple.ID, tupleData)
-			tes.AppendOUTLog(newTuple.ID, tupleData, false)
+			// tes.AppendOUTLog(newTuple.ID, tupleData, false)
 		} else {
-			tes.AppendOUTEOSLog()
+			// tes.AppendOUTEOSLog()
 		}
 	}
 
@@ -505,8 +505,8 @@ func (a *Agent) HandleTupleAck(req core.TupleAckRequest) error {
 	}
 
 	// EO: mark as acked and log it.
-	tes.MarkTupleAcked(req.TupleID)
-	tes.AppendACKLog(req.TupleID)
+	// tes.MarkTupleAcked(req.TupleID)
+	// tes.AppendACKLog(req.TupleID)
 
 	log.Printf("[worker-agent] handled ACK for tuple %+v at producer task %+v\n",
 		req.TupleID, producerTask)
