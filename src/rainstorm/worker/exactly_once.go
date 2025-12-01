@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"sync"
 	"time"
 
 	"rainstorm-g33/rainstorm/cmd/client"
@@ -16,7 +17,7 @@ type TaskExactlyOnceState struct {
 	Seen map[core.TupleID]struct{} // We don't store key value here, just the IDs
 
 	// Tuples we have sent downstream but not yet ACKed.
-	Pending map[core.TupleID]core.TupleData // We store the processed key value data to resend if needed
+	Pending map[core.TupleID]*PendingRecord // We store the processed key value data to resend if needed
 
 	// HyDFS file where this task’s log lives.
 	HyDFSLogFileName string
@@ -29,6 +30,10 @@ type TaskExactlyOnceState struct {
 	httpClient *client.HTTPClient
 
 	logCh chan LogRecord
+
+	mu          sync.Mutex
+	resendAfter time.Duration
+	stopCh      chan struct{}
 }
 
 // LogRecord is one JSON line in the HyDFS log.
@@ -45,20 +50,35 @@ type TaskExactlyOnceState struct {
 //	...
 type LogRecord struct {
 	JobID     string          `json:"jobID,omitempty"` // only present on META
-	Type      string          `json:"type"`            // "META", "IN", "OUT", "ACK", "OUT_IN", "OUT_EOS"
+	Type      string          `json:"type"`            // "META", "IN", "OUT", "ACK", "DEFERRED_ACK", "OUT_IN", "OUT_EOS"
 	TupleID   *core.TupleID   `json:"tupleID,omitempty"`
 	TupleData *core.TupleData `json:"tuple_data,omitempty"`
 	Acked     bool            `json:"acked,omitempty"`
 	TS        string          `json:"ts,omitempty"` // seconds since epoch, for debugging
+
+	// --- NOT PERSISTED: used only to batch ACKs after flush ---
+	NeedAck        bool            `json:"-"`
+	UpstreamWorker core.WorkerInfo `json:"-"`
+	AckForSource   bool            `json:"-"`
+}
+
+type PendingRecord struct {
+	Data       core.TupleData
+	DestTask   core.TaskID
+	DestWorker core.WorkerInfo
+	Version    int64     // taskMapVersion used when sending
+	LastSent   time.Time // last time we sent this tuple
 }
 
 // NewTaskExactlyOnceState wires the HTTP client and initializes empty maps.
 func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceState {
 	return &TaskExactlyOnceState{
-		httpClient: httpClient,
-		Seen:       make(map[core.TupleID]struct{}),
-		Pending:    make(map[core.TupleID]core.TupleData),
-		logCh:      make(chan LogRecord, 1048576),
+		httpClient:  httpClient,
+		Seen:        make(map[core.TupleID]struct{}),
+		Pending:     make(map[core.TupleID]*PendingRecord),
+		logCh:       make(chan LogRecord, 1048576),
+		resendAfter: 5 * time.Second, // must be > HyDFS flush interval (~1s)
+		stopCh:      make(chan struct{}),
 	}
 }
 
@@ -71,7 +91,7 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 	tes.HyDFSLogFileName = hyDFSLogFileName
 	tes.JobID = jobID
 	tes.Seen = make(map[core.TupleID]struct{})
-	tes.Pending = make(map[core.TupleID]core.TupleData)
+	tes.Pending = make(map[core.TupleID]*PendingRecord)
 	if tes.logCh == nil {
 		tes.logCh = make(chan LogRecord, 1048576)
 	}
@@ -132,7 +152,7 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 				inCurrentJobBlock = true
 				sawCurrentJobMeta = true
 				tes.Seen = make(map[core.TupleID]struct{})
-				tes.Pending = make(map[core.TupleID]core.TupleData)
+				tes.Pending = make(map[core.TupleID]*PendingRecord)
 				tes.LastSeqNoProduced = 0
 				continue
 			}
@@ -174,8 +194,12 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 				tes.Seen[*rec.TupleID] = struct{}{}
 			}
 		case "OUT":
-			if rec.TupleID != nil && !rec.Acked {
-				tes.Pending[*rec.TupleID] = *rec.TupleData
+			if rec.TupleID != nil && !rec.Acked && rec.TupleData != nil {
+				tes.Pending[*rec.TupleID] = &PendingRecord{
+					Data: *rec.TupleData,
+					// DestTask / DestWorker / Version / LastSent unknown at replay.
+					// They will be set only for new emissions in this run.
+				}
 			}
 			updateSeq(rec.TupleID)
 		case "ACK":
@@ -183,6 +207,9 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 			if rec.TupleID != nil {
 				delete(tes.Pending, *rec.TupleID) // TODO: If there isn't an OUT against this ACK, then this delete could fail
 			}
+		case "DEFERRED_ACK":
+			// This was only used to drive upstream SendTupleAck after flush.
+			// No effect needed on replay.
 		case "META":
 			// already handled above
 		default:
@@ -230,6 +257,9 @@ func (tes *TaskExactlyOnceState) NextSeq() uint64 {
 // CheckDuplicateTuple returns true if this tupleID has already been seen
 // (i.e., fully processed as a consumer), and records it if it’s new.
 func (tes *TaskExactlyOnceState) CheckDuplicateTuple(tupleID core.TupleID) bool {
+	tes.mu.Lock()
+	defer tes.mu.Unlock()
+
 	if _, exists := tes.Seen[tupleID]; exists {
 		return true
 	}
@@ -239,13 +269,30 @@ func (tes *TaskExactlyOnceState) CheckDuplicateTuple(tupleID core.TupleID) bool 
 
 // MarkTuplePending records that we have emitted this tuple downstream and
 // are waiting for an ACK.
-func (tes *TaskExactlyOnceState) MarkTuplePending(tupleID core.TupleID, tupleData core.TupleData) {
-	tes.Pending[tupleID] = tupleData
+func (tes *TaskExactlyOnceState) MarkTuplePending(
+	tupleID core.TupleID,
+	tupleData core.TupleData,
+	destTask core.TaskID,
+	destWorker core.WorkerInfo,
+	version int64,
+) {
+	tes.mu.Lock()
+	defer tes.mu.Unlock()
+
+	tes.Pending[tupleID] = &PendingRecord{
+		Data:       tupleData,
+		DestTask:   destTask,
+		DestWorker: destWorker,
+		Version:    version,
+		LastSent:   time.Now(),
+	}
 }
 
 // MarkTupleAcked removes the tuple from Pending. You should also call
 // CheckDuplicateTuple / Seen to mark it as durably done if appropriate.
 func (tes *TaskExactlyOnceState) MarkTupleAcked(tupleID core.TupleID) {
+	tes.mu.Lock()
+	defer tes.mu.Unlock()
 	delete(tes.Pending, tupleID)
 }
 
@@ -273,14 +320,32 @@ func (tes *TaskExactlyOnceState) AppendOUTLog(tupleID core.TupleID, tupleData co
 	tes.appendRecord(rec)
 }
 
-// AppendACKLog (optional) appends an explicit "ACK" record when we mark
-// a downstream emission as acknowledged. You can use this or rely solely
-// on OUT{acked:true} if you prefer.
+// AppendACKLog appends an explicit "ACK" record when we receive an ACK for
+// a tuple we had sent downstream.
 func (tes *TaskExactlyOnceState) AppendACKLog(tupleID core.TupleID) {
 	rec := LogRecord{
 		Type:    "ACK",
 		TupleID: &tupleID,
 		TS:      time.Now().Format(time.RFC3339),
+	}
+	tes.appendRecord(rec)
+}
+
+// Enqueue a "virtual" ACK record that will result in an upstream TupleAck
+// being sent *after* the logger successfully flushes to HyDFS.
+// "send this ACK upstream after the batch is durably written"
+func (tes *TaskExactlyOnceState) AppendDeferredACKRecord(
+	upstreamTupleID core.TupleID,
+	upstreamWorker core.WorkerInfo,
+	ackForSource bool,
+) {
+	rec := LogRecord{
+		Type:           "DEFERRED_ACK",
+		TupleID:        &upstreamTupleID,
+		TS:             time.Now().Format(time.RFC3339),
+		NeedAck:        true,
+		UpstreamWorker: upstreamWorker,
+		AckForSource:   ackForSource,
 	}
 	tes.appendRecord(rec)
 }
@@ -301,6 +366,192 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 		TS:   time.Now().Format(time.RFC3339),
 	}
 	tes.appendRecord(rec)
+}
+
+// ---------------------- Resending pending tuples ----------------------
+func (tes *TaskExactlyOnceState) StartResendLoop() {
+	go func() {
+		ticker := time.NewTicker(tes.resendAfter)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-tes.stopCh:
+				return
+			case <-ticker.C:
+				tes.resendStalePending()
+			}
+		}
+	}()
+}
+
+func (tes *TaskExactlyOnceState) Stop() {
+	tes.mu.Lock()
+	defer tes.mu.Unlock()
+	select {
+	case <-tes.stopCh:
+		// already closed
+	default:
+		close(tes.stopCh)
+	}
+}
+
+// resendStalePending scans Pending and resends anything older than resendAfter.
+func (tes *TaskExactlyOnceState) resendStalePending() {
+	now := time.Now()
+
+	tes.mu.Lock()
+	// Take a snapshot to avoid holding the lock while doing network I/O.
+	snapshot := make(map[core.TupleID]*PendingRecord, len(tes.Pending))
+	for id, rec := range tes.Pending {
+		// Only consider records that are too old.
+		if now.Sub(rec.LastSent) >= tes.resendAfter {
+			snapshot[id] = rec
+		}
+	}
+	tes.mu.Unlock()
+
+	for id, rec := range snapshot {
+		// Construct the tuple as originally sent.
+		tuple := core.Tuple{
+			ID:    id,
+			Key:   rec.Data.Key,
+			Value: rec.Data.Value,
+			Type:  core.Data, // we only track DATA tuples in Pending
+		}
+
+		// Resend over HTTP; even if dest is local we can keep it simple.
+		go func(id core.TupleID, pr *PendingRecord, tup core.Tuple) {
+			if err := tes.httpClient.SendTuple(
+				pr.DestWorker,
+				pr.DestTask,
+				tup,
+				pr.Version,
+			); err != nil {
+				log.Printf("[EO] resend failed for tuple %v -> %v@%v: %v",
+					id, pr.DestTask, pr.DestWorker.NodeID, err)
+				return
+			}
+
+			// Update LastSent timestamp.
+			tes.mu.Lock()
+			if still, ok := tes.Pending[id]; ok {
+				still.LastSent = time.Now()
+			}
+			tes.mu.Unlock()
+		}(id, rec, tuple)
+	}
+}
+
+// ---------------------- Logging with batching in a dedicated goroutine ----------------------
+func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
+	// Non-blocking or bounded channel as needed
+	tes.logCh <- rec // blocks when buffer is full
+}
+
+func (tes *TaskExactlyOnceState) startLogger() {
+	go func() {
+		const maxBatch = 100
+		const maxWait = 1000 * time.Millisecond
+
+		buf := &bytes.Buffer{}
+		ticker := time.NewTicker(maxWait)
+		defer ticker.Stop()
+
+		// in-memory list of ACKs whose LOG RECORDS are in 'buf'
+		var ackBatch []LogRecord
+
+		flush := func() {
+			if buf.Len() == 0 {
+				return
+			}
+			if tes.httpClient == nil {
+				log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
+				buf.Reset()
+				ackBatch = ackBatch[:0]
+				return
+			}
+
+			// 1) write log batch
+			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, buf.Bytes()); err != nil {
+				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
+				// We do NOT send ACKs if logging failed.
+				buf.Reset()
+				ackBatch = ackBatch[:0]
+				return
+			}
+
+			// 2) only after successful flush, send ACKs for this batch
+			for _, rec := range ackBatch {
+				if !rec.NeedAck || rec.TupleID == nil {
+					continue
+				}
+
+				go func(r LogRecord) {
+					if err := tes.httpClient.SendTupleAck(
+						r.UpstreamWorker,
+						*r.TupleID,
+						r.AckForSource,
+					); err != nil {
+						log.Printf("[EO] failed to send tuple ACK for %v -> %v: %v",
+							*r.TupleID, r.UpstreamWorker, err)
+					}
+				}(rec)
+			}
+
+			buf.Reset()
+			ackBatch = ackBatch[:0]
+		}
+
+		for {
+			select {
+			case rec, ok := <-tes.logCh:
+				if !ok {
+					flush()
+					return
+				}
+
+				// 1) serialize & add to buffer
+				b, err := json.Marshal(rec)
+				if err != nil {
+					log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
+					continue
+				}
+				buf.Write(b)
+				buf.WriteByte('\n')
+
+				// 2) remember ACK records in this batch
+				if rec.NeedAck {
+					ackBatch = append(ackBatch, rec)
+				}
+
+				// 3) greedily batch up to maxBatch items
+			batchLoop:
+				for i := 1; i < maxBatch; i++ {
+					select {
+					case rec2 := <-tes.logCh:
+						b2, err := json.Marshal(rec2)
+						if err != nil {
+							log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
+							continue
+						}
+						buf.Write(b2)
+						buf.WriteByte('\n')
+						if rec2.NeedAck {
+							ackBatch = append(ackBatch, rec2)
+						}
+					default:
+						break batchLoop
+					}
+				}
+
+				flush()
+
+			case <-ticker.C:
+				flush()
+			}
+		}
+	}()
 }
 
 // ---------------------- Logging in main thread ----------------------
@@ -347,12 +598,6 @@ func (tes *TaskExactlyOnceState) AppendOUTEOSLog() {
 // 	}()
 // }
 
-// ---------------------- Logging with batching in a dedicated goroutine ----------------------
-func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
-	// Non-blocking or bounded channel as needed
-	tes.logCh <- rec // blocks when buffer is full
-}
-
 // func (tes *TaskExactlyOnceState) startLogger() {
 // 	go func() {
 // 		for rec := range tes.logCh {
@@ -372,71 +617,3 @@ func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
 // 		}
 // 	}()
 // }
-
-func (tes *TaskExactlyOnceState) startLogger() {
-	go func() {
-		const maxBatch = 100
-		const maxWait = 1000 * time.Millisecond
-
-		buf := &bytes.Buffer{}
-		ticker := time.NewTicker(maxWait)
-		defer ticker.Stop()
-
-		flush := func() {
-			if buf.Len() == 0 {
-				return
-			}
-			if tes.httpClient == nil {
-				log.Printf("[EO] appendRecord: httpClient is nil; cannot append to %s", tes.HyDFSLogFileName)
-				buf.Reset()
-				return
-			}
-			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, buf.Bytes()); err != nil {
-				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
-			}
-			buf.Reset()
-		}
-
-		for {
-			select {
-			case rec, ok := <-tes.logCh:
-				if !ok {
-					flush()
-					return
-				}
-
-				// always write at least one
-				b, err := json.Marshal(rec)
-				if err != nil {
-					log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec.Type, err)
-					continue
-				}
-				buf.Write(b)
-				buf.WriteByte('\n')
-
-				// try to greedily drain more from the channel up to maxBatch
-				for i := 1; i < maxBatch; i++ {
-					select {
-					case rec2 := <-tes.logCh:
-						b2, err := json.Marshal(rec2)
-						if err != nil {
-							log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
-							continue
-						}
-						buf.Write(b2)
-						buf.WriteByte('\n')
-					default:
-						// channel empty for now
-						break
-					}
-				}
-
-				flush()
-
-			case <-ticker.C:
-				// periodic flush in case of low traffic
-				flush()
-			}
-		}
-	}()
-}

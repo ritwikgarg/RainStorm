@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"rainstorm-g33/rainstorm/core"
 	"strconv"
-	"sync/atomic"
 	"time"
 )
 
@@ -32,10 +31,13 @@ func NewSource(l *Leader, dir, file string, rate int) *Source {
 }
 
 func (s *Source) Start() {
+	// Main producer loop
 	go s.run()
+	// Resend loop for pending tuples
+	go s.resendLoop()
 }
 
-// Optional: allow a clean stop later if you want
+// clean stop
 func (s *Source) Stop() {
 	close(s.stopCh)
 }
@@ -57,8 +59,6 @@ func (s *Source) run() {
 	}
 	delay := time.Second / time.Duration(s.InputRate)
 
-	var seq uint64
-
 	log.Printf("[source] starting stream from %s at %d tps\n", filePath, s.InputRate)
 
 	for scanner.Scan() {
@@ -72,7 +72,7 @@ func (s *Source) run() {
 		line := scanner.Text()
 
 		// Monotonic sequence for TupleID
-		curSeq := atomic.AddUint64(&seq, 1)
+		curSeq := s.SourceExactlyOnceState.NextSeq()
 
 		// Stage -1, Task 0: source is a special "logical" task on leader
 		tupleID := core.TupleID{
@@ -107,18 +107,74 @@ func (s *Source) run() {
 		time.Sleep(delay)
 	}
 
-	tupledID := core.TupleID{
+	// End-of-stream EOS
+	eosSeq := s.SourceExactlyOnceState.NextSeq()
+
+	tupleID := core.TupleID{
 		Stage:     -1,
 		TaskIndex: 0,
-		Seq:       atomic.AddUint64(&seq, 1),
+		Seq:       eosSeq,
 	}
 
-	log.Printf("[source] reached end of source file %s, sending EOS to next stage with tuple ID: %+v\n", filePath, tupledID)
+	log.Printf("[source] reached end of source file %s, sending EOS to next stage with tuple ID: %+v\n", filePath, tupleID)
 
-	s.leader.BroadcastEOSToNextStage(tupledID)
+	s.leader.BroadcastEOSToNextStage(tupleID)
 
 	if err := scanner.Err(); err != nil {
 		log.Printf("[source] read error: %v", err)
+	}
+}
+
+// resendLoop periodically scans pending source tuples and resends
+// any that have not been acknowledged for ResendAfter.
+func (s *Source) resendLoop() {
+	if s.SourceExactlyOnceState == nil {
+		return
+	}
+
+	ticker := time.NewTicker(s.SourceExactlyOnceState.ResendAfter)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-ticker.C:
+			s.resendStalePending()
+		}
+	}
+}
+
+// resendStalePending snapshots stale pending tuples and re-routes them
+// through the normal leader routing path.
+func (s *Source) resendStalePending() {
+	state := s.SourceExactlyOnceState
+	if state == nil {
+		return
+	}
+
+	stale := state.SnapshotStalePending()
+	if len(stale) == 0 {
+		return
+	}
+
+	now := time.Now()
+
+	for id, rec := range stale {
+		// Reconstruct the tuple as originally sent
+		tuple := core.Tuple{
+			ID:    id,
+			Key:   rec.Data.Key,
+			Value: rec.Data.Value,
+			Type:  core.Data,
+		}
+
+		// Route again via leader: downstream tasks will dedupe using TupleID.
+		go func(id core.TupleID, tup core.Tuple) {
+			s.leader.RouteSourceTuple(tup)
+			// Update LastSent if still pending
+			state.UpdateLastSent(id, now)
+		}(id, tuple)
 	}
 }
 

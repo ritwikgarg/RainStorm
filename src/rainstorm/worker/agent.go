@@ -79,8 +79,12 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	// EO: init per-task exactly-once state by reading HyDFS log.
 	tes := NewTaskExactlyOnceState(a.httpClient)
 	tes.Init(req.HyDFSLogFileName, req.JobID)
+	tes.StartResendLoop()
+
 	log.Printf(generic_utils.Pink+"[worker-agent] initialized exactly-once state for task %+v\n"+generic_utils.Reset, req.TaskID)
+
 	a.ExactlyOnceState[req.TaskID] = tes
+
 	log.Printf("[worker-agent] EO state for task %+v: Seen=%d Pending=%d LastSeqNoProduced=%d LastSeqNoAcked=%d\n",
 		req.TaskID, len(tes.Seen), len(tes.Pending), tes.LastSeqNoProduced, tes.LastSeqNoProduced)
 	startFromSeqNumber := int64(tes.NextSeq())
@@ -214,6 +218,9 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 	a.mu.Lock()
 	tr := a.tasks[taskID]
 	delete(a.tasks, taskID)
+	if tes, ok := a.ExactlyOnceState[taskID]; ok {
+		tes.Stop() // Stop EO resend loop
+	}
 	// EO: drop EO state when task exits
 	delete(a.ExactlyOnceState, taskID)
 	// Clean up EOS state for this task
@@ -411,7 +418,7 @@ func (a *Agent) handleTaskOutput(
 				Key:   newTuple.Key,
 				Value: newTuple.Value,
 			}
-			tes.MarkTuplePending(newTuple.ID, tupleData)
+			tes.MarkTuplePending(newTuple.ID, tupleData, taskID, destWorker, version)
 			tes.AppendOUTLog(newTuple.ID, tupleData, false)
 		} else {
 			tes.AppendOUTEOSLog()
@@ -425,10 +432,9 @@ func (a *Agent) handleTaskOutput(
 			log.Printf("[agent] task: %+v broadcasting EOS to all tasks in stage %d\n",
 				from, nextStage)
 
-			// This will create fresh EOS tuples per downstream task.
 			go a.httpClient.BroadcastEOSToNextStageTasks(updatedProducerInTupleID, nextStage, taskMapCopy, version)
 		} else {
-			// DATA tuple: normal hashed routing as before.
+			// DATA tuple: normal hashed routing.
 			if destWorker.NodeID == self.NodeID {
 				log.Printf("[agent] task: %+v is delivering DATA tuple %+v locally to %v\n", from, t.ID, taskID)
 				// local delivery
@@ -452,22 +458,25 @@ func (a *Agent) handleTaskOutput(
 
 	// 3) Deliver ACK back to upstream task/source (producer in t.ID).
 	//    That upstream might be source (Stage == -1) or another task.
-	if !isEOS { // Don't need to ACK EOS tuples
+	var upstreamWorker core.WorkerInfo
+	var ackForSource bool
+
+	if t.ID.Stage == -1 {
+		// ACK source on leader side.
+		ackForSource = true
+	} else {
+		ackForSource = false
+		a.mu.Lock()
+		upstreamStageMap := taskMapCopy[t.ID.Stage]
+		upstreamWorker = upstreamStageMap[t.ID.TaskIndex]
+		a.mu.Unlock()
+	}
+
+	if tes != nil && !isEOS {
+		tes.AppendDeferredACKRecord(t.ID, upstreamWorker, ackForSource)
+	} else if !isEOS {
+		// EO disabled/fallback: send ACK immediately like before
 		go func() {
-			var upstreamWorker core.WorkerInfo
-			var ackForSource bool
-
-			if t.ID.Stage == -1 {
-				// ACK source on leader side.
-				ackForSource = true
-			} else {
-				ackForSource = false
-				a.mu.Lock()
-				upstreamStageMap := taskMapCopy[t.ID.Stage]
-				upstreamWorker = upstreamStageMap[t.ID.TaskIndex]
-				a.mu.Unlock()
-			}
-
 			if err := a.httpClient.SendTupleAck(upstreamWorker, t.ID, ackForSource); err != nil {
 				log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
 					t.ID, upstreamWorker, err)

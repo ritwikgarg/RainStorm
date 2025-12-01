@@ -1149,6 +1149,11 @@ func (l *Leader) cloneWorkersWithoutLock() []core.WorkerInfo {
 
 // hyDFSLogFileNameForTask returns a stable HyDFS log file name for this task.
 func (l *Leader) hyDFSLogFileNameForTask(t core.TaskID) string {
+	// If task in last stage then use final output naming
+	if t.Stage == l.RainstormConfig.NStages-1 {
+		return l.RainstormConfig.HydfsDestFileName
+	}
+	// Otherwise use stage-task naming
 	return fmt.Sprintf("stage_%d_task_%d.log", t.Stage, t.TaskIndex)
 }
 
