@@ -34,8 +34,9 @@ type Leader struct {
 	finalStageCompleted    map[core.TaskID]bool // which final-stage tasks have reported completion for the current job
 	Handlers               server.Handlers
 	RainstormConfig        core.RainstormConfig
-	CurrentJobID           string // current job ID
-	JobInitialized         bool   // has the job been started?
+	CurrentJobID           string    // current job ID
+	JobInitialized         bool      // has the job been started?
+	JobStartTime           time.Time // <-- NEW: timestamp when job started
 	cancel                 func()
 }
 
@@ -109,6 +110,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	l.RainstormConfig.JobConfig = cfg.JobConfig
 
 	l.JobInitialized = true
+	l.JobStartTime = time.Now()                        // mark job start on leader
 	l.finalStageCompleted = make(map[core.TaskID]bool) // reset per job
 
 	// oldTaskMap is empty at first job start
@@ -159,6 +161,9 @@ func (l *Leader) StopJob() error {
 		return nil
 	}
 
+	jobID := l.CurrentJobID
+	jobStart := l.JobStartTime
+
 	log.Printf("[leader] StopJob: stopping current job %s\n", l.CurrentJobID)
 
 	// Snapshot old assignments so CallRPCs can compute the diff.
@@ -200,6 +205,7 @@ func (l *Leader) StopJob() error {
 	l.Source = nil
 	l.SourceExactlyOnceState = nil
 	l.finalStageCompleted = nil
+	l.JobStartTime = time.Time{} // reset
 
 	// Clear TasksPerStage.
 	for s := range l.TasksPerStage {
@@ -214,6 +220,14 @@ func (l *Leader) StopJob() error {
 	l.RainstormConfig.HydfsDestFileName = ""
 	l.RainstormConfig = core.RainstormConfig{}
 	l.mu.Unlock()
+
+	if !jobStart.IsZero() {
+		elapsed := time.Since(jobStart)
+		log.Printf("[leader] StopJob: job %s fully stopped; ran for %s\n",
+			jobID, elapsed)
+	} else {
+		log.Println("[leader] StopJob: job fully stopped (no start time recorded)")
+	}
 
 	log.Println("[leader] StopJob: job fully stopped")
 	return nil
