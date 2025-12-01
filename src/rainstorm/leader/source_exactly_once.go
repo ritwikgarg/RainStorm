@@ -36,7 +36,7 @@ func NewSourceExactlyOnceState(jobID string) *SourceExactlyOnceState {
 		JobID:       jobID,
 		Pending:     make(map[core.TupleID]*SourcePendingRecord),
 		LastSeq:     0,
-		ResendAfter: 5 * time.Second, // slower than worker HyDFS flush/resend
+		ResendAfter: 7 * time.Second, // slower than worker HyDFS flush/resend
 	}
 }
 
