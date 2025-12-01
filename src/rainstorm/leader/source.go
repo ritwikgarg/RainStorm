@@ -159,6 +159,8 @@ func (s *Source) resendStalePending() {
 		return
 	}
 
+	log.Printf("[source] resending %d stale pending source tuples\n", len(stale))
+
 	now := time.Now()
 
 	for id, rec := range stale {
@@ -172,6 +174,7 @@ func (s *Source) resendStalePending() {
 
 		// Route again via leader: downstream tasks will dedupe using TupleID.
 		go func(id core.TupleID, tup core.Tuple) {
+			log.Printf("[source] resending pending source tuple %+v\n", id)
 			s.leader.RouteSourceTuple(tup)
 			// Update LastSent if still pending
 			state.UpdateLastSent(id, now)

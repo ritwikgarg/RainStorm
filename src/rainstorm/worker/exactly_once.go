@@ -472,6 +472,8 @@ func (tes *TaskExactlyOnceState) startLogger() {
 				return
 			}
 
+			log.Printf("[EO] flushing %d log records to HyDFS log %s\n", len(ackBatch), tes.HyDFSLogFileName)
+
 			// 1) write log batch
 			if err := tes.httpClient.AppendHyDFSFileContent(tes.HyDFSLogFileName, buf.Bytes()); err != nil {
 				log.Printf("[EO] failed to append to HyDFS log %s: %v", tes.HyDFSLogFileName, err)
@@ -481,6 +483,7 @@ func (tes *TaskExactlyOnceState) startLogger() {
 				return
 			}
 
+			log.Printf("[EO] successfully flushed %d log records to HyDFS log %s\n", len(ackBatch), tes.HyDFSLogFileName)
 			// 2) only after successful flush, send ACKs for this batch
 			for _, rec := range ackBatch {
 				if !rec.NeedAck || rec.TupleID == nil {
@@ -488,6 +491,7 @@ func (tes *TaskExactlyOnceState) startLogger() {
 				}
 
 				go func(r LogRecord) {
+					log.Printf("[EO] sending deferred ACK for tuple %v to upstream %v\n", *r.TupleID, r.UpstreamWorker)
 					if err := tes.httpClient.SendTupleAck(
 						r.UpstreamWorker,
 						*r.TupleID,
