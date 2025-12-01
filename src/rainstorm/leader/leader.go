@@ -23,21 +23,23 @@ import (
 
 // Leader is the control-plane component of RainStorm.
 type Leader struct {
-	mu                     sync.Mutex
-	workers                map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
-	taskMap                map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
-	taskMapVersion         atomic.Int64                      // increments on every change
-	httpClient             *client.HTTPClient
-	TasksPerStage          map[int]int // No. of tasks per stage, stage index -> no. of tasks
-	Source                 *Source
-	SourceExactlyOnceState *SourceExactlyOnceState
-	finalStageCompleted    map[core.TaskID]bool // which final-stage tasks have reported completion for the current job
-	Handlers               server.Handlers
-	RainstormConfig        core.RainstormConfig
-	CurrentJobID           string    // current job ID
-	JobInitialized         bool      // has the job been started?
-	JobStartTime           time.Time // <-- NEW: timestamp when job started
-	cancel                 func()
+	mu                       sync.Mutex
+	workers                  map[nodeid.NodeID]core.WorkerInfo // map of workers (both key and value are nodeid as of now)
+	taskMap                  map[int]map[int]core.WorkerInfo   // stage index -> task index -> workerID
+	taskMapVersion           atomic.Int64                      // increments on every change
+	httpClient               *client.HTTPClient
+	TasksPerStage            map[int]int // No. of tasks per stage, stage index -> no. of tasks
+	Source                   *Source
+	SourceExactlyOnceState   *SourceExactlyOnceState
+	finalStageCompleted      map[core.TaskID]bool // which final-stage tasks have reported completion for the current job
+	Handlers                 server.Handlers
+	RainstormConfig          core.RainstormConfig
+	CurrentJobID             string    // current job ID
+	JobInitialized           bool      // has the job been started?
+	JobStartTime             time.Time // <-- NEW: timestamp when job started
+	FinalStageTasksCompleted bool      // have all final stage tasks completed?
+	PendingAcksReceived      bool      // have all pending source ACKs been received?
+	cancel                   func()
 }
 
 // NewLeader creates a new Leader.
@@ -161,24 +163,18 @@ func (l *Leader) StopJob() error {
 		return nil
 	}
 
-	// Check pending source ACKs
-	var pending int
-	if l.SourceExactlyOnceState != nil {
-		l.SourceExactlyOnceState.mu.Lock()
-		pending = len(l.SourceExactlyOnceState.Pending)
-		l.SourceExactlyOnceState.mu.Unlock()
-	}
-
-	if pending > 0 {
-		log.Printf("[leader] StopJob: pending source ACKs=%d -> delaying shutdown\n", pending)
-		// DO NOT reset job state — just exit and wait for HandleTupleAck() to retry
-
-		// Mark that StopJob has been initiated, so HandleTupleAck
-		// knows to finish shutdown once pending becomes zero.
-		l.JobInitialized = false
+	if !l.FinalStageTasksCompleted {
 		l.mu.Unlock()
+		log.Printf("[leader] StopJob: final stage tasks not completed yet; cannot stop job\n")
 		return nil
 	}
+	if !l.PendingAcksReceived {
+		l.mu.Unlock()
+		log.Printf("[leader] StopJob: final stage tasks completed but pending source ACKs not received yet; cannot stop job\n")
+		return nil
+	}
+
+	log.Printf("[leader] StopJob: final stage tasks completed and all pending source ACKs received; proceeding to stop job\n")
 
 	// ----- No pending ACKs -> proceed with full shutdown -----
 
@@ -359,6 +355,8 @@ func (l *Leader) HandleFinalStageTaskCompleted(req core.FinalStageTaskCompletedR
 
 	// Decide under the lock whether we need to stop
 	shouldStop := (completed >= totalFinalTasks)
+
+	l.FinalStageTasksCompleted = shouldStop // set flag as true if all final tasks done
 
 	l.mu.Unlock()
 
@@ -1245,7 +1243,6 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 
 	l.mu.Lock()
 	ses := l.SourceExactlyOnceState
-	jobInit := l.JobInitialized
 	l.mu.Unlock()
 
 	if ses == nil {
@@ -1268,13 +1265,10 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 	}
 
 	log.Printf("[leader] HandleTupleAck: all source tuple ACKs received\n")
-	// Pending == 0
-	// Was StopJob already trying to shut down?
-	if jobInit {
-		log.Printf("[leader] HandleTupleAck: job already initializing shutdown, proceeding to StopJob\n")
-		// Normal operation — do NOT stop the job
-		return nil
-	}
+
+	l.mu.Lock()
+	l.PendingAcksReceived = true // mark that all ACKs are in
+	l.mu.Unlock()
 
 	// Job was waiting for final ACKs → now call StopJob again
 	go func() {
