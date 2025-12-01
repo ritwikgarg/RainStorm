@@ -1262,18 +1262,23 @@ func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 	ses.mu.Unlock()
 
 	if pending > 0 {
+		// Still waiting for more ACKs
+		log.Printf("[leader] HandleTupleAck: still waiting for %d ACKs\n", pending)
 		return nil
 	}
 
+	log.Printf("[leader] HandleTupleAck: all source tuple ACKs received\n")
 	// Pending == 0
 	// Was StopJob already trying to shut down?
 	if jobInit {
+		log.Printf("[leader] HandleTupleAck: job already initializing shutdown, proceeding to StopJob\n")
 		// Normal operation — do NOT stop the job
 		return nil
 	}
 
 	// Job was waiting for final ACKs → now call StopJob again
 	go func() {
+		log.Printf("[leader] HandleTupleAck: all ACKs in, calling StopJob to finalize job\n")
 		err := l.StopJob()
 		if err != nil {
 			log.Printf("[leader] HandleTupleAck: StopJob after final ACKs failed: %v\n", err)
