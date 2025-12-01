@@ -257,6 +257,7 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 	tr, ok := a.tasks[req.TaskID]
 	version := a.taskMapVersion.Load()
 	tes := a.ExactlyOnceState[req.TaskID] // EO state for this consumer task
+	taskMapCopy := a.taskMap              // stage -> (taskIdx -> WorkerInfo)
 	a.mu.Unlock()
 
 	if !ok {
@@ -279,8 +280,31 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 		switch req.Tuple.Type {
 		case core.Data: // DATA tuple
 			if tes.CheckDuplicateTuple(req.Tuple.ID) {
-				log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping\n",
+				// Duplicate detected: log and send ACK back immediately
+				log.Printf("[worker-agent] duplicate tuple %+v for task %+v; dropping and sending back ack\n",
 					req.Tuple.ID, req.TaskID)
+
+				var ackForSource bool
+				var upstreamWorker core.WorkerInfo
+				if req.Tuple.ID.Stage == -1 {
+					// ACK source on leader side.
+					ackForSource = true
+				} else {
+					ackForSource = false
+					a.mu.Lock()
+					upstreamStageMap := taskMapCopy[req.Tuple.ID.Stage]
+					upstreamWorker = upstreamStageMap[req.Tuple.ID.TaskIndex]
+					a.mu.Unlock()
+				}
+
+				// send ACK immediately
+				go func() {
+					if err := a.httpClient.SendTupleAck(upstreamWorker, req.Tuple.ID, ackForSource); err != nil {
+						log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
+							req.Tuple.ID, upstreamWorker, err)
+					}
+				}()
+
 				return nil
 			}
 			// Log IN record for this tuple.
