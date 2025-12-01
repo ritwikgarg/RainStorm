@@ -161,6 +161,27 @@ func (l *Leader) StopJob() error {
 		return nil
 	}
 
+	// Check pending source ACKs
+	var pending int
+	if l.SourceExactlyOnceState != nil {
+		l.SourceExactlyOnceState.mu.Lock()
+		pending = len(l.SourceExactlyOnceState.Pending)
+		l.SourceExactlyOnceState.mu.Unlock()
+	}
+
+	if pending > 0 {
+		log.Printf("[leader] StopJob: pending source ACKs=%d -> delaying shutdown\n", pending)
+		// DO NOT reset job state — just exit and wait for HandleTupleAck() to retry
+
+		// Mark that StopJob has been initiated, so HandleTupleAck
+		// knows to finish shutdown once pending becomes zero.
+		l.JobInitialized = false
+		l.mu.Unlock()
+		return nil
+	}
+
+	// ----- No pending ACKs -> proceed with full shutdown -----
+
 	jobID := l.CurrentJobID
 	jobStart := l.JobStartTime
 
@@ -1196,19 +1217,70 @@ func (l *Leader) RouteSourceTuple(t core.Tuple) {
 	}
 }
 
+// func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
+// 	// Check if stage received in ACK is -1 (source tuple)
+// 	if req.TupleID.Stage == -1 {
+// 		log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
+// 		// Compare received tupleID with pending ACKs and mark as done for exactly-once
+// 		l.SourceExactlyOnceState.MarkAcked(req.TupleID)
+// 		return nil
+// 	} else {
+// 		log.Printf(generic_utils.Red+
+// 			"[leader] no such task %+v to deliver tuple ACK for %+v\n"+
+// 			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
+// 		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
+// 	}
+// }
+
 func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
-	// Check if stage received in ACK is -1 (source tuple)
-	if req.TupleID.Stage == -1 {
-		log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
-		// Compare received tupleID with pending ACKs and mark as done for exactly-once
-		l.SourceExactlyOnceState.MarkAcked(req.TupleID)
-		return nil
-	} else {
+	// We only care about source ACKs here (Stage == -1)
+	if req.TupleID.Stage != -1 {
 		log.Printf(generic_utils.Red+
 			"[leader] no such task %+v to deliver tuple ACK for %+v\n"+
 			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
 		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
 	}
+
+	log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
+
+	l.mu.Lock()
+	ses := l.SourceExactlyOnceState
+	jobInit := l.JobInitialized
+	l.mu.Unlock()
+
+	if ses == nil {
+		log.Printf("[leader] HandleTupleAck: No SourceExactlyOnceState, ignoring ACK\n")
+		return nil
+	}
+
+	// Apply ACK
+	ses.MarkAcked(req.TupleID)
+
+	// Now check if pending has become 0
+	ses.mu.Lock()
+	pending := len(ses.Pending)
+	ses.mu.Unlock()
+
+	if pending > 0 {
+		return nil
+	}
+
+	// Pending == 0
+	// Was StopJob already trying to shut down?
+	if jobInit {
+		// Normal operation — do NOT stop the job
+		return nil
+	}
+
+	// Job was waiting for final ACKs → now call StopJob again
+	go func() {
+		err := l.StopJob()
+		if err != nil {
+			log.Printf("[leader] HandleTupleAck: StopJob after final ACKs failed: %v\n", err)
+		}
+	}()
+
+	return nil
 }
 
 func (l *Leader) BroadcastEOSToNextStage(tupleID core.TupleID) {
