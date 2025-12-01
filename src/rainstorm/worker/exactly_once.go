@@ -77,7 +77,7 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 		Seen:        make(map[core.TupleID]struct{}),
 		Pending:     make(map[core.TupleID]*PendingRecord),
 		logCh:       make(chan LogRecord, 1048576),
-		resendAfter: 7 * time.Second, // must be > HyDFS flush interval (~1s)
+		resendAfter: 15 * time.Second, // must be > HyDFS flush interval (~1s)
 		stopCh:      make(chan struct{}),
 	}
 }
@@ -451,8 +451,8 @@ func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
 
 func (tes *TaskExactlyOnceState) startLogger() {
 	go func() {
-		const maxBatch = 1000
-		const maxWait = 5000 * time.Millisecond
+		// const maxBatch = 1000
+		const maxWait = 10000 * time.Millisecond
 
 		buf := &bytes.Buffer{}
 		ticker := time.NewTicker(maxWait)
@@ -526,26 +526,26 @@ func (tes *TaskExactlyOnceState) startLogger() {
 				}
 
 				// 3) greedily batch up to maxBatch items
-			batchLoop:
-				for i := 1; i < maxBatch; i++ {
-					select {
-					case rec2 := <-tes.logCh:
-						b2, err := json.Marshal(rec2)
-						if err != nil {
-							log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
-							continue
-						}
-						buf.Write(b2)
-						buf.WriteByte('\n')
-						if rec2.NeedAck {
-							ackBatch = append(ackBatch, rec2)
-						}
-					default:
-						break batchLoop
-					}
-				}
+			// batchLoop:
+			// 	for i := 1; i < maxBatch; i++ {
+			// 		select {
+			// 		case rec2 := <-tes.logCh:
+			// 			b2, err := json.Marshal(rec2)
+			// 			if err != nil {
+			// 				log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
+			// 				continue
+			// 			}
+			// 			buf.Write(b2)
+			// 			buf.WriteByte('\n')
+			// 			if rec2.NeedAck {
+			// 				ackBatch = append(ackBatch, rec2)
+			// 			}
+			// 		default:
+			// 			break batchLoop
+			// 		}
+			// 	}
 
-				flush()
+			// 	flush()
 
 			case <-ticker.C:
 				flush()
