@@ -1215,21 +1215,6 @@ func (l *Leader) RouteSourceTuple(t core.Tuple) {
 	}
 }
 
-// func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
-// 	// Check if stage received in ACK is -1 (source tuple)
-// 	if req.TupleID.Stage == -1 {
-// 		log.Printf("[leader] received ACK for source tuple %+v\n", req.TupleID)
-// 		// Compare received tupleID with pending ACKs and mark as done for exactly-once
-// 		l.SourceExactlyOnceState.MarkAcked(req.TupleID)
-// 		return nil
-// 	} else {
-// 		log.Printf(generic_utils.Red+
-// 			"[leader] no such task %+v to deliver tuple ACK for %+v\n"+
-// 			generic_utils.Reset, req.TupleID.ToTaskID(), req.TupleID)
-// 		return fmt.Errorf("no such task %+v", req.TupleID.ToTaskID())
-// 	}
-// }
-
 func (l *Leader) HandleTupleAck(req core.TupleAckRequest) error {
 	// We only care about source ACKs here (Stage == -1)
 	if req.TupleID.Stage != -1 {

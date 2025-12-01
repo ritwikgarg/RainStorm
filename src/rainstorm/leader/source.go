@@ -59,69 +59,70 @@ func (s *Source) run() {
 	}
 	delay := time.Second / time.Duration(s.InputRate)
 
+	ticker := time.NewTicker(delay)
+	defer ticker.Stop()
+
 	log.Printf("[source] starting stream from %s at %d tps\n", filePath, s.InputRate)
 
-	for scanner.Scan() {
+	for {
 		select {
 		case <-s.stopCh:
 			log.Printf("[source] stopping")
 			return
-		default:
+
+		case <-ticker.C:
+			// On each tick, try to read the next line
+			if !scanner.Scan() {
+				// EOF or error → send EOS once and exit
+				if err := scanner.Err(); err != nil {
+					log.Printf("[source] read error: %v", err)
+				}
+
+				eosSeq := s.SourceExactlyOnceState.NextSeq()
+				tupleID := core.TupleID{
+					Stage:     -1,
+					TaskIndex: 0,
+					Seq:       eosSeq,
+				}
+
+				log.Printf("[source] reached end of source file %s, sending EOS to next stage with tuple ID: %+v\n",
+					filePath, tupleID)
+
+				s.leader.BroadcastEOSToNextStage(tupleID)
+				return
+			}
+
+			line := scanner.Text()
+
+			// Monotonic sequence for TupleID
+			curSeq := s.SourceExactlyOnceState.NextSeq()
+
+			// Stage -1, Task 0: source is a special "logical" task on leader
+			tupleID := core.TupleID{
+				Stage:     -1,
+				TaskIndex: 0,
+				Seq:       curSeq,
+			}
+
+			value := extractKeyFromCSV(line)
+
+			tuple := core.Tuple{
+				ID:    tupleID,
+				Key:   strconv.Itoa(int(curSeq)),
+				Value: value,
+				Type:  core.Data,
+			}
+
+			tupleData := core.TupleData{
+				Key:   tuple.Key,
+				Value: tuple.Value,
+			}
+
+			s.SourceExactlyOnceState.LogOUTAndMarkPending(tupleID, tupleData)
+
+			// Route using the leader (to Stage 0 operator tasks, i.e., first stage)
+			s.leader.RouteSourceTuple(tuple)
 		}
-
-		line := scanner.Text()
-
-		// Monotonic sequence for TupleID
-		curSeq := s.SourceExactlyOnceState.NextSeq()
-
-		// Stage -1, Task 0: source is a special "logical" task on leader
-		tupleID := core.TupleID{
-			Stage:     -1,
-			TaskIndex: 0,
-			Seq:       curSeq,
-		}
-
-		// For our apps, source just needs a balanced key for Stage 1 (filter),
-		// which is stateless. We don't care about semantic grouping at source,
-		// only that load is spread reasonably. Using the line number as key
-		// gives stable routing per distinct line.
-		value := extractKeyFromCSV(line)
-
-		tuple := core.Tuple{
-			ID:    tupleID,
-			Key:   strconv.Itoa(int(curSeq)),
-			Value: value,
-			Type:  core.Data,
-		}
-
-		tupleData := core.TupleData{
-			Key:   tuple.Key,
-			Value: tuple.Value,
-		}
-
-		s.SourceExactlyOnceState.LogOUTAndMarkPending(tupleID, tupleData)
-
-		// Route using the leader (to Stage 0 operator tasks, i.e., first stage)
-		s.leader.RouteSourceTuple(tuple)
-
-		time.Sleep(delay)
-	}
-
-	// End-of-stream EOS
-	eosSeq := s.SourceExactlyOnceState.NextSeq()
-
-	tupleID := core.TupleID{
-		Stage:     -1,
-		TaskIndex: 0,
-		Seq:       eosSeq,
-	}
-
-	log.Printf("[source] reached end of source file %s, sending EOS to next stage with tuple ID: %+v\n", filePath, tupleID)
-
-	s.leader.BroadcastEOSToNextStage(tupleID)
-
-	if err := scanner.Err(); err != nil {
-		log.Printf("[source] read error: %v", err)
 	}
 }
 
