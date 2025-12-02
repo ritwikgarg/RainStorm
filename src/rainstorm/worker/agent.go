@@ -358,14 +358,24 @@ func (a *Agent) handleTaskOutput(
 	}
 
 	isEOS := (t.Type == core.EOS)
+	isDone := (t.Type == core.Done)
+	isData := (t.Type == core.Data)
 
 	if !lastStage {
-		if isEOS {
+		switch {
+		case isEOS:
 			log.Printf("[agent] task: %+v emitted EOS tuple %+v to next stage %d (will broadcast)\n",
 				from, t.ID, nextStage)
-		} else {
+		case isData:
 			log.Printf("[agent] task: %+v emitted DATA tuple %+v to next stage %d\n",
 				from, t.ID, nextStage)
+		case isDone:
+			// DONE is a control record; we do not route it downstream.
+			log.Printf("[agent] task: %+v emitted DONE control tuple %+v (will only drive upstream ACK)\n",
+				from, t.ID)
+		default:
+			log.Printf("[agent] task: %+v emitted unknown-type tuple %+v (type=%v)\n",
+				from, t.ID, t.Type)
 		}
 	}
 
@@ -384,13 +394,11 @@ func (a *Agent) handleTaskOutput(
 		ok         bool
 	)
 
-	if !isEOS { // EOS Tuple should not be routed and should be broadcasted instead
-		if !lastStage { // If last stage, no destination needed
-			taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
-			if !ok {
-				log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
-				return
-			}
+	if isData && !lastStage {
+		taskID, destWorker, ok = routing_utils.PickDestination(taskMapCopy, nextStage, t.Key)
+		if !ok {
+			log.Printf("[agent] no destination for tuple key %q in stage %d", t.Key, nextStage)
+			return
 		}
 	}
 
@@ -405,7 +413,7 @@ func (a *Agent) handleTaskOutput(
 		ID:    updatedProducerInTupleID,
 		Key:   t.Key,
 		Value: t.Value,
-		Type:  t.Type,
+		Type:  t.Type, // Data / EOS / Done
 	}
 
 	updatedProducerTaskID := core.TaskID{
@@ -415,7 +423,7 @@ func (a *Agent) handleTaskOutput(
 
 	// ---- Local log (for debugging) ----
 	switch {
-	case !lastStage && !isEOS:
+	case !lastStage && isData:
 		_, _ = fmt.Fprintf(localLogFile,
 			"[task-runtime] task: %+v emitted DATA tuple: ID=%+v Key=%q Value=%q to stage: %d, task: %d at: %d\n",
 			updatedProducerTaskID, newTuple.ID, newTuple.Key, newTuple.Value,
@@ -425,6 +433,11 @@ func (a *Agent) handleTaskOutput(
 		_, _ = fmt.Fprintf(localLogFile,
 			"[task-runtime] task: %+v emitted EOS tuple: ID=%+v Key=%q to next stage %d at: %d\n",
 			updatedProducerTaskID, newTuple.ID, newTuple.Key, nextStage, time.Now().Unix(),
+		)
+	case !lastStage && isDone:
+		_, _ = fmt.Fprintf(localLogFile,
+			"[task-runtime] task: %+v emitted DONE control tuple: upstream ID=%+v at: %d\n",
+			updatedProducerTaskID, t.ID, time.Now().Unix(),
 		)
 	default: // lastStage
 		_, _ = fmt.Fprintf(localLogFile,
@@ -437,16 +450,17 @@ func (a *Agent) handleTaskOutput(
 	// EO: record OUT + pending for this producer
 	// only track DATA tuples in Pending/OUT
 	if tes != nil {
-		if !isEOS {
+		if isData {
 			tupleData := core.TupleData{
 				Key:   newTuple.Key,
 				Value: newTuple.Value,
 			}
 			tes.MarkTuplePending(newTuple.ID, tupleData, taskID, destWorker, version)
 			tes.AppendOUTLog(newTuple.ID, tupleData, false)
-		} else {
+		} else if isEOS {
 			tes.AppendOUTEOSLog()
 		}
+		// we do NOT log OUT for DONE records; they are control-only.
 	}
 
 	// 2) Send tuple to next stage (if not last stage)
@@ -457,11 +471,10 @@ func (a *Agent) handleTaskOutput(
 				from, nextStage)
 
 			go a.httpClient.BroadcastEOSToNextStageTasks(updatedProducerInTupleID, nextStage, taskMapCopy, version)
-		} else {
+		} else if isData {
 			// DATA tuple: normal hashed routing.
 			if destWorker.NodeID == self.NodeID {
 				log.Printf("[agent] task: %+v is delivering DATA tuple %+v locally to %v\n", from, t.ID, taskID)
-				// local delivery
 				req := core.DeliverTupleRequest{
 					TaskID:         taskID,
 					Tuple:          newTuple,
@@ -471,12 +484,15 @@ func (a *Agent) handleTaskOutput(
 					log.Printf("[agent] failed to deliver tuple locally to %v: %v", taskID, err)
 				}
 			} else {
-				log.Printf("[agent] task: %+v is delivering DATA tuple %+v remotely to %v at Addr:%v\n", from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
-				// remote delivery via HTTP
+				log.Printf("[agent] task: %+v is delivering DATA tuple %+v remotely to %v at Addr:%v\n",
+					from, t.ID, taskID, generic_utils.ResolveDNSFromIP(destWorker.NodeID.NodeIDToString()))
 				if err := a.httpClient.SendTuple(destWorker, taskID, newTuple, version); err != nil {
 					log.Printf("[agent] failed to send tuple %+v → %v: %v", newTuple.ID, taskID, err)
 				}
 			}
+		} else if isDone {
+			// DONE is NOT routed downstream
+			log.Printf("[agent] task: %+v DONE control tuple %+v not routed downstream\n", from, t.ID)
 		}
 	}
 
@@ -496,10 +512,12 @@ func (a *Agent) handleTaskOutput(
 		a.mu.Unlock()
 	}
 
-	if tes != nil && !isEOS {
+	// - We ONLY schedule ACK for DONE control tuples.
+	// - DATA outputs no longer automatically drive ACKs.
+	if tes != nil && isDone {
 		tes.AppendDeferredACKRecord(t.ID, upstreamWorker, ackForSource)
-	} else if !isEOS {
-		// EO disabled/fallback: send ACK immediately like before
+	} else if isDone {
+		// EO disabled/fallback: send ACK immediately when DONE is seen
 		go func() {
 			if err := a.httpClient.SendTupleAck(upstreamWorker, t.ID, ackForSource); err != nil {
 				log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",

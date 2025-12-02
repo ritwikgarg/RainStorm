@@ -22,6 +22,7 @@ type TupleType string
 const (
 	Data TupleType = "DATA"
 	EOS  TupleType = "EOS"
+	Done TupleType = "DONE"
 )
 
 // Tuple is the unit of data passed between stages.
@@ -113,7 +114,7 @@ func main() {
 		out := Tuple{
 			ID:    t.ID,
 			Type:  t.Type,
-			Key:   t.Key,       // No specific key for this stage
+			Key:   t.Key,    // No specific key for this stage
 			Value: outValue, // Only first three fields
 		}
 
@@ -128,6 +129,9 @@ func main() {
 
 		fmt.Println(string(b))
 		logger.Println("Emitted tuple (b):", string(b))
+
+		// Now emit DONE for this input tuple
+		emitDone(t.ID)
 	}
 
 	if err := sc.Err(); err != nil {
@@ -135,4 +139,20 @@ func main() {
 	}
 
 	logger.Println("Scanner ended, exiting program.")
+}
+
+func emitDone(id TupleID) {
+	out := Tuple{
+		ID:    id,
+		Type:  Done,
+		Key:   "",
+		Value: "",
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		logger.Println("Failed to marshal DONE tuple:", err)
+		return
+	}
+	fmt.Println(string(b))
+	logger.Println("Emitted DONE tuple:", string(b))
 }

@@ -20,6 +20,7 @@ type TupleType string
 const (
 	Data TupleType = "DATA"
 	EOS  TupleType = "EOS"
+	Done TupleType = "DONE"
 )
 
 // Tuple is the unit of data passed between stages.
@@ -57,7 +58,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Usage: %s \n", os.Args[0])
 		os.Exit(1)
 	}
-	
+
 	counts := make(map[string]int64)
 
 	sc := bufio.NewScanner(os.Stdin)
@@ -85,7 +86,7 @@ func main() {
 			// On receiving EOS, emit counts
 			for key, count := range counts {
 				out := Tuple{
-					ID:    t.ID,
+					ID:    t.ID, // use EOS's ID for aggregates
 					Type:  Data,
 					Key:   key,
 					Value: fmt.Sprintf("%d", count),
@@ -98,26 +99,46 @@ func main() {
 				fmt.Println(string(outBytes))
 			}
 
+			// Then emit EOS downstream
 			out := Tuple{
-					ID:    t.ID,
-					Type:  EOS,
-					Key:   "",
-					Value: "",
-				}
+				ID:    t.ID,
+				Type:  EOS,
+				Key:   "",
+				Value: "",
+			}
 			outBytes, err := json.Marshal(out)
 			if err != nil {
 				logger.Println("Failed to marshal output tuple:", err)
 				continue
 			}
 			fmt.Println(string(outBytes))
-			logger.Println("Emitted EOS tuple, terminating.")
-		} else {
-			// Aggregate counts
-			logger.Println("Aggregating key:", t.Key)
-			counts[t.Key]++
-			logger.Println("Current count for key", t.Key, "is", counts[t.Key])
+			logger.Println("Emitted EOS tuple, terminating aggregation for this stream.")
+			continue
 		}
+		// DATA input: update aggregate
+		logger.Println("Aggregating key:", t.Key)
+		counts[t.Key]++
+		logger.Println("Current count for key", t.Key, "is", counts[t.Key])
+
+		// Emit DONE for this input (even though we don't emit DATA per-row)
+		emitDone(t.ID)
 	}
 
 	logger.Println("Program finished.")
+}
+
+func emitDone(id TupleID) {
+	out := Tuple{
+		ID:    id,
+		Type:  Done,
+		Key:   "",
+		Value: "",
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		logger.Println("Failed to marshal DONE tuple:", err)
+		return
+	}
+	fmt.Println(string(b))
+	logger.Println("Emitted DONE tuple:", string(b))
 }

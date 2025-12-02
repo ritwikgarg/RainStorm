@@ -22,6 +22,7 @@ type TupleType string
 const (
 	Data TupleType = "DATA"
 	EOS  TupleType = "EOS"
+	Done TupleType = "DONE"
 )
 
 // Tuple is the unit of data passed between stages.
@@ -82,6 +83,7 @@ func main() {
 		logger.Println("Decoded tuple:", t)
 
 		if t.Type == EOS {
+			// Pass EOS through unchanged
 			out := Tuple{
 				ID:    t.ID,
 				Type:  EOS,
@@ -95,17 +97,18 @@ func main() {
 			}
 			fmt.Println(string(outBytes))
 			logger.Println("Emitted EOS tuple, terminating.")
-		} else {
+			continue
+		}
 
-			logger.Println("t.Value:", t.Value)
+		// Non-EOS (DATA) input
+		logger.Println("t.Value:", t.Value)
 
-			csvLine := string(t.Value)
-			logger.Println("csvLine:", csvLine)
+		csvLine := string(t.Value)
+		logger.Println("csvLine:", csvLine)
 
-			// -------- 2. Perform grep on FULL CSV line --------
-			if !strings.Contains(csvLine, pattern) {
-				continue
-			}
+		// -------- 2. Perform grep on FULL CSV line --------
+		if strings.Contains(csvLine, pattern) {
+			// Pattern matched → produce DATA + DONE
 
 			// -------- 3. Parse CSV --------
 			r := csv.NewReader(strings.NewReader(csvLine))
@@ -135,16 +138,41 @@ func main() {
 			// -------- 5. Emit JSON to stdout --------
 			b, err := json.Marshal(out)
 			if err != nil {
-				logger.Println("Failed to marshal output tuple:", err)
+				logger.Println("Failed to marshal output DATA tuple:", err)
+				// Still emit DONE so upstream can ACK
+				emitDone(t.ID)
 				continue
 			}
 
 			fmt.Println(string(b))
-			logger.Println("Emitted tuple (b):", b)
+			logger.Println("Emitted DATA tuple (b):", b)
+
+			// Now emit DONE for this input
+			emitDone(t.ID)
+		} else {
+			// Pattern did NOT match → filter, but we still owe a DONE
+			logger.Println("Pattern not found in csvLine; emitting DONE only.")
+			emitDone(t.ID)
 		}
 	}
 
 	logger.Println("Scanner ended, exiting program.")
+}
+
+func emitDone(id TupleID) {
+	out := Tuple{
+		ID:    id,
+		Type:  Done,
+		Key:   "",
+		Value: "",
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		logger.Println("Failed to marshal DONE tuple:", err)
+		return
+	}
+	fmt.Println(string(b))
+	logger.Println("Emitted DONE tuple:", string(b))
 }
 
 func atoiOrExit(s string) int {

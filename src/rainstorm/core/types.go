@@ -45,6 +45,7 @@ type TupleType string
 const (
 	Data TupleType = "DATA"
 	EOS  TupleType = "EOS"
+	Done TupleType = "DONE" // signals "I am done processing this input tuple"
 )
 
 // Tuple is the unit of data passed between stages.

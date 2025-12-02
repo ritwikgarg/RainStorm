@@ -21,6 +21,7 @@ type TupleType string
 const (
 	Data TupleType = "DATA"
 	EOS  TupleType = "EOS"
+	Done TupleType = "DONE"
 )
 
 // Tuple is the unit of data passed between stages.
@@ -94,56 +95,68 @@ func main() {
 			}
 			fmt.Println(string(outBytes))
 			logger.Println("Emitted EOS tuple, terminating.")
-		} else {
-
-			logger.Println("t.Value:", t.Value)
-
-			csvLine := string(t.Value)
-			logger.Println("csvLine:", csvLine)
-
-			// -------- 2. Perform grep on FULL CSV line --------
-			if !strings.Contains(csvLine, pattern) {
-				continue
-			}
-
-			// // -------- 3. Parse CSV --------
-			// r := csv.NewReader(strings.NewReader(csvLine))
-			// record, err := r.Read()
-			// if err != nil {
-			// 	logger.Println("CSV parse failed:", err)
-			// 	continue
-			// }
-
-			// if colIndex < 0 || colIndex >= len(record) {
-			// 	logger.Println("Column index out of bounds:", colIndex)
-			// 	continue
-			// }
-
-			// colValue := record[colIndex]
-
-			// -------- 4. Build output tuple --------
-			out := Tuple{
-				ID:    t.ID,
-				Type:  t.Type,
-				Key:   t.Key,
-				Value: csvLine,
-			}
-
-			logger.Println("Built output tuple (before Marshal):", out)
-
-			// -------- 5. Emit JSON to stdout --------
-			b, err := json.Marshal(out)
-			if err != nil {
-				logger.Println("Failed to marshal output tuple:", err)
-				continue
-			}
-
-			fmt.Println(string(b))
-			logger.Println("Emitted tuple (b):", b)
+			continue
 		}
+
+		// -------- Non-EOS (DATA) input --------
+
+		logger.Println("t.Value:", t.Value)
+
+		csvLine := string(t.Value)
+		logger.Println("csvLine:", csvLine)
+
+		// -------- 2. Perform grep on FULL CSV line --------
+		if !strings.Contains(csvLine, pattern) {
+			// filtered out, but we still owe a DONE so upstream can ACK this input
+			logger.Println("Pattern not found in csvLine; emitting DONE only.")
+			emitDone(t.ID)
+			continue
+		}
+
+		// -------- 3. Build output DATA tuple --------
+		out := Tuple{
+			ID:    t.ID,
+			Type:  Data,    // explicitly mark as DATA
+			Key:   t.Key,   // preserve key
+			Value: csvLine, // full line as value
+		}
+
+		logger.Println("Built output DATA tuple (before Marshal):", out)
+
+		// -------- 4. Emit DATA JSON to stdout --------
+		b, err := json.Marshal(out)
+		if err != nil {
+			logger.Println("Failed to marshal output DATA tuple:", err)
+			// still emit DONE so upstream can ACK
+			emitDone(t.ID)
+			continue
+		}
+
+		fmt.Println(string(b))
+		logger.Println("Emitted DATA tuple (b):", string(b))
+
+		// -------- 5. Emit DONE for this input tuple --------
+		emitDone(t.ID)
+
 	}
 
 	logger.Println("Scanner ended, exiting program.")
+}
+
+func emitDone(id TupleID) {
+	out := Tuple{
+		ID:    id,
+		Type:  Done,
+		Key:   "",
+		Value: "",
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		logger.Println("Failed to marshal DONE tuple:", err)
+		return
+	}
+	fmt.Println(string(b))
+	logger.Println("Emitted DONE tuple:", string(b))
 }
 
 func atoiOrExit(s string) int {
