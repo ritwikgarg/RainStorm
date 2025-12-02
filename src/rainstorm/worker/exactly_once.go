@@ -79,7 +79,7 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 		Seen:        make(map[core.TupleID]struct{}),
 		Pending:     make(map[core.TupleID]*PendingRecord),
 		logCh:       make(chan LogRecord, 1048576),
-		resendAfter: 15 * time.Second, // must be > HyDFS flush interval (~1s)
+		resendAfter: 5 * time.Second, // must be > HyDFS flush interval (~1s)
 		stopCh:      make(chan struct{}),
 		loggerDone:  make(chan struct{}),
 	}
@@ -505,7 +505,7 @@ func (tes *TaskExactlyOnceState) appendRecord(rec LogRecord) {
 func (tes *TaskExactlyOnceState) startLogger() {
 	go func() {
 		// const maxBatch = 1000
-		const maxWait = 10000 * time.Millisecond
+		const maxWait = 1000 * time.Millisecond
 
 		buf := &bytes.Buffer{}
 		ticker := time.NewTicker(maxWait)
