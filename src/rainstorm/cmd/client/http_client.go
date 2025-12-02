@@ -482,6 +482,12 @@ func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, 
 	}
 	defer resp.Body.Close()
 
+	// If non-200, log and treat as error BEFORE decoding.
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[http-client] deliver_tuple got non-200 %d body=%q", resp.StatusCode, string(body))
+		return fmt.Errorf("deliver_tuple non-200 %d: %s", resp.StatusCode, string(body))
+	}
+
 	// If we receive an error in the response, log it but don't cause any side effects.
 	var respBody core.DeliverTupleResponse
 	if err := json.NewDecoder(resp.Body).Decode(&respBody); err != nil {

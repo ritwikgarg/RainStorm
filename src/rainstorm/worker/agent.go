@@ -223,10 +223,15 @@ func (a *Agent) HandleTaskMapUpdate(payload core.TaskMapPayload) error {
 func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bool) {
 	a.mu.Lock()
 	tr := a.tasks[taskID]
-	delete(a.tasks, taskID)
 	if tes, ok := a.ExactlyOnceState[taskID]; ok {
+		// do a synchronous EO shutdown
+		a.mu.Unlock()  // drop lock while we block
+		tes.Shutdown() // waits for logger to fully flush & send ACKs
+		a.mu.Lock()
 		tes.Stop() // Stop EO resend loop
 	}
+
+	delete(a.tasks, taskID)
 	// EO: drop EO state when task exits
 	delete(a.ExactlyOnceState, taskID)
 	// Clean up EOS state for this task

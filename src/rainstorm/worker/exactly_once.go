@@ -35,6 +35,7 @@ type TaskExactlyOnceState struct {
 	mu          sync.Mutex
 	resendAfter time.Duration
 	stopCh      chan struct{}
+	loggerDone  chan struct{}
 }
 
 // LogRecord is one JSON line in the HyDFS log.
@@ -80,6 +81,7 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 		logCh:       make(chan LogRecord, 1048576),
 		resendAfter: 15 * time.Second, // must be > HyDFS flush interval (~1s)
 		stopCh:      make(chan struct{}),
+		loggerDone:  make(chan struct{}),
 	}
 }
 
@@ -508,6 +510,7 @@ func (tes *TaskExactlyOnceState) startLogger() {
 		buf := &bytes.Buffer{}
 		ticker := time.NewTicker(maxWait)
 		defer ticker.Stop()
+		defer close(tes.loggerDone) // <- signal completion on exit
 
 		// in-memory list of ACKs whose LOG RECORDS are in 'buf'
 		var ackBatch []LogRecord
@@ -542,7 +545,12 @@ func (tes *TaskExactlyOnceState) startLogger() {
 				}
 
 				go func(r LogRecord) {
-					log.Printf("[EO] sending deferred ACK for tuple %v to upstream %v\n", *r.TupleID, r.UpstreamWorker)
+					if r.AckForSource {
+						log.Printf("[EO] sending deferred ACK for tuple %v to SOURCE (leader)\n", *r.TupleID)
+					} else {
+						log.Printf("[EO] sending deferred ACK for tuple %v to upstream worker %v\n",
+							*r.TupleID, r.UpstreamWorker)
+					}
 					if err := tes.httpClient.SendTupleAck(
 						r.UpstreamWorker,
 						*r.TupleID,
@@ -562,6 +570,7 @@ func (tes *TaskExactlyOnceState) startLogger() {
 			select {
 			case rec, ok := <-tes.logCh:
 				if !ok {
+					// channel closed: flush what we have and exit
 					flush()
 					return
 				}
@@ -580,33 +589,53 @@ func (tes *TaskExactlyOnceState) startLogger() {
 					ackBatch = append(ackBatch, rec)
 				}
 
-				// 3) greedily batch up to maxBatch items
-			// batchLoop:
-			// 	for i := 1; i < maxBatch; i++ {
-			// 		select {
-			// 		case rec2 := <-tes.logCh:
-			// 			b2, err := json.Marshal(rec2)
-			// 			if err != nil {
-			// 				log.Printf("[EO] failed to marshal LogRecord for %v: %v", rec2.Type, err)
-			// 				continue
-			// 			}
-			// 			buf.Write(b2)
-			// 			buf.WriteByte('\n')
-			// 			if rec2.NeedAck {
-			// 				ackBatch = append(ackBatch, rec2)
-			// 			}
-			// 		default:
-			// 			break batchLoop
-			// 		}
-			// 	}
-
-			// 	flush()
-
 			case <-ticker.C:
 				flush()
+			case <-tes.stopCh:
+				// Task is stopping: drain any remaining logCh entries
+			drainLoop:
+				for {
+					select {
+					case rec2, ok2 := <-tes.logCh:
+						if !ok2 {
+							break drainLoop
+						}
+						b2, err := json.Marshal(rec2)
+						if err != nil {
+							log.Printf("[EO] failed to marshal LogRecord for %v during drain: %v",
+								rec2.Type, err)
+							continue
+						}
+						buf.Write(b2)
+						buf.WriteByte('\n')
+						if rec2.NeedAck {
+							ackBatch = append(ackBatch, rec2)
+						}
+					default:
+						break drainLoop
+					}
+				}
+				// Final flush + ACKs, then exit
+				flush()
+				return
 			}
 		}
 	}()
+}
+
+func (tes *TaskExactlyOnceState) Shutdown() {
+	// 1) signal logger & resend loop to stop
+	tes.mu.Lock()
+	select {
+	case <-tes.stopCh:
+		// already closed
+	default:
+		close(tes.stopCh)
+	}
+	tes.mu.Unlock()
+
+	// 2) wait for logger to finish draining, flushing, and sending ACKs
+	<-tes.loggerDone
 }
 
 // ---------------------- Logging in main thread ----------------------
