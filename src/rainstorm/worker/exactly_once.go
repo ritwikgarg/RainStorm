@@ -83,7 +83,6 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 }
 
 // Init loads or creates the log file for this task + jobID.
-//
 // The log may contain multiple jobs. We only reconstruct state from the
 // *latest contiguous segment* starting at META(jobID = this.JobID) and
 // ending before the next META for another job.
@@ -134,6 +133,10 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 
 	inCurrentJobBlock := false
 	sawCurrentJobMeta := false
+
+	// This will hold the set of *fully processed* tuple IDs for this job,
+	// reconstructed from DEFERRED_ACK records.
+	processed := make(map[core.TupleID]struct{})
 
 	for _, raw := range lines {
 		line := bytes.TrimSpace(raw)
@@ -190,9 +193,9 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 
 		switch rec.Type {
 		case "IN":
-			if rec.TupleID != nil {
-				tes.Seen[*rec.TupleID] = struct{}{}
-			}
+			// we don't treat IN as "seen" during replay.
+			// It just means "we started processing", not "fully processed".
+			// Nothing to do here for Seen.
 		case "OUT":
 			if rec.TupleID != nil && !rec.Acked && rec.TupleData != nil {
 				tes.Pending[*rec.TupleID] = &PendingRecord{
@@ -208,8 +211,11 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 				delete(tes.Pending, *rec.TupleID) // TODO: If there isn't an OUT against this ACK, then this delete could fail
 			}
 		case "DEFERRED_ACK":
-			// This was only used to drive upstream SendTupleAck after flush.
-			// No effect needed on replay.
+			// This indicates that the upstream tuple has been fully processed
+			// and that an ACK was (or will be) sent after durable logging.
+			if rec.TupleID != nil {
+				processed[*rec.TupleID] = struct{}{}
+			}
 		case "META":
 			// already handled above
 		default:
@@ -244,6 +250,9 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 		}
 	}
 
+	// Finalize Seen = "fully processed" set reconstructed from DEFERRED_ACKs.
+	tes.Seen = processed
+
 	log.Printf("[EO] loaded %s for job=%s: seen=%d pending=%d",
 		hyDFSLogFileName, jobID, len(tes.Seen), len(tes.Pending))
 }
@@ -260,11 +269,15 @@ func (tes *TaskExactlyOnceState) CheckDuplicateTuple(tupleID core.TupleID) bool 
 	tes.mu.Lock()
 	defer tes.mu.Unlock()
 
-	if _, exists := tes.Seen[tupleID]; exists {
-		return true
-	}
+	_, exists := tes.Seen[tupleID]
+	return exists
+}
+
+// MarkFullyProcessed records that we have fully processed this tupleID
+func (tes *TaskExactlyOnceState) MarkFullyProcessed(tupleID core.TupleID) {
+	tes.mu.Lock()
+	defer tes.mu.Unlock()
 	tes.Seen[tupleID] = struct{}{}
-	return false
 }
 
 // MarkTuplePending records that we have emitted this tuple downstream and

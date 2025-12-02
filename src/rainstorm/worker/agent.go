@@ -523,6 +523,8 @@ func (a *Agent) handleTaskOutput(
 	// - We ONLY schedule ACK for DONE control tuples.
 	// - DATA outputs no longer automatically drive ACKs.
 	if tes != nil && isDone {
+		// This means: we have fully processed upstream tuple t.ID.
+		tes.MarkFullyProcessed(t.ID)
 		tes.AppendDeferredACKRecord(t.ID, upstreamWorker, ackForSource)
 	} else if isDone {
 		// EO disabled/fallback: send ACK immediately when DONE is seen
