@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"rainstorm-g33/rainstorm/core"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,7 @@ type Source struct {
 	SourceExactlyOnceState *SourceExactlyOnceState
 	InputRate              int           // tuples per second
 	stopCh                 chan struct{} // for controlled shutdown
+	stopOnce               sync.Once
 }
 
 func NewSource(l *Leader, dir, file string, rate int) *Source {
@@ -39,7 +41,9 @@ func (s *Source) Start() {
 
 // clean stop
 func (s *Source) Stop() {
-	close(s.stopCh)
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
 }
 
 func (s *Source) run() {
