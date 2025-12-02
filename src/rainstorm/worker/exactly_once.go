@@ -9,6 +9,7 @@ import (
 
 	"rainstorm-g33/rainstorm/cmd/client"
 	"rainstorm-g33/rainstorm/core"
+	routing_utils "rainstorm-g33/rainstorm/utils"
 )
 
 // TaskExactlyOnceState holds per-task state for exactly-once semantics.
@@ -86,7 +87,13 @@ func NewTaskExactlyOnceState(httpClient *client.HTTPClient) *TaskExactlyOnceStat
 // The log may contain multiple jobs. We only reconstruct state from the
 // *latest contiguous segment* starting at META(jobID = this.JobID) and
 // ending before the next META for another job.
-func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
+func (tes *TaskExactlyOnceState) Init(
+	hyDFSLogFileName string,
+	jobID string,
+	taskID core.TaskID,
+	taskMap map[int]map[int]core.WorkerInfo,
+	taskMapVersion int64,
+) {
 	tes.HyDFSLogFileName = hyDFSLogFileName
 	tes.JobID = jobID
 	tes.Seen = make(map[core.TupleID]struct{})
@@ -197,14 +204,45 @@ func (tes *TaskExactlyOnceState) Init(hyDFSLogFileName string, jobID string) {
 			// It just means "we started processing", not "fully processed".
 			// Nothing to do here for Seen.
 		case "OUT":
-			if rec.TupleID != nil && !rec.Acked && rec.TupleData != nil {
-				tes.Pending[*rec.TupleID] = &PendingRecord{
-					Data: *rec.TupleData,
-					// DestTask / DestWorker / Version / LastSent unknown at replay.
-					// They will be set only for new emissions in this run.
-				}
-			}
 			updateSeq(rec.TupleID)
+
+			if rec.TupleID == nil || rec.TupleData == nil {
+				break
+			}
+
+			// Decide if this task has a next stage. If it's the last stage,
+			// we don't need to reconstruct Pending/resends.
+			nextStage := taskID.Stage + 1
+			_, hasNextStage := taskMap[nextStage]
+			if !hasNextStage {
+				// Last stage: keep OUT only for history / seq tracking, no Pending.
+				break
+			}
+
+			// Reconstruct routing using current taskMap and key.
+			destTask, destWorker, ok := routing_utils.PickDestination(
+				taskMap,
+				nextStage,
+				rec.TupleData.Key,
+			)
+			if !ok {
+				log.Printf(
+					"[EO] Init: no destination for key %q at nextStage=%d when reconstructing Pending for tupleID=%+v",
+					rec.TupleData.Key,
+					nextStage,
+					*rec.TupleID,
+				)
+				break
+			}
+
+			tes.Pending[*rec.TupleID] = &PendingRecord{
+				Data:       *rec.TupleData,
+				DestTask:   destTask,
+				DestWorker: destWorker,
+				Version:    taskMapVersion, // use current map version for resends
+				// LastSent zero → resend loop will send soon.
+			}
+
 		case "ACK":
 			// Check if we have this tupleID pending; if so, remove from Pending
 			if rec.TupleID != nil {

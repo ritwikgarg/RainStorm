@@ -78,7 +78,13 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 
 	// EO: init per-task exactly-once state by reading HyDFS log.
 	tes := NewTaskExactlyOnceState(a.httpClient)
-	tes.Init(req.HyDFSLogFileName, req.JobID)
+	tes.Init(
+		req.HyDFSLogFileName,
+		req.JobID,
+		req.TaskID,
+		a.taskMap,
+		a.taskMapVersion.Load(),
+	)
 	tes.StartResendLoop()
 
 	log.Printf(generic_utils.Pink+"[worker-agent] initialized exactly-once state for task %+v\n"+generic_utils.Reset, req.TaskID)
