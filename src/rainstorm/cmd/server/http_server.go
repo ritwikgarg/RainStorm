@@ -426,63 +426,105 @@ func (s *HTTPServer) handleGetTaskMap(w http.ResponseWriter, r *http.Request) {
 }
 
 // ------------- Tuple processing handler -------------
+// func (s *HTTPServer) handleDeliverTuple(w http.ResponseWriter, r *http.Request) {
+// 	if r.Method != http.MethodPost {
+// 		w.Header().Set("Content-Type", "application/json")
+// 		w.WriteHeader(http.StatusMethodNotAllowed)
+// 		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+// 			OK:  false,
+// 			Err: "method not allowed",
+// 		})
+// 		return
+// 	}
+// 	defer r.Body.Close()
+
+// 	var req core.DeliverTupleRequest
+// 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+// 		w.Header().Set("Content-Type", "application/json")
+// 		w.WriteHeader(http.StatusBadRequest)
+// 		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+// 			OK:  false,
+// 			Err: fmt.Sprintf("bad request: %v", err),
+// 		})
+// 		return
+// 	}
+// 	// Log request
+// 	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received deliver_tuple request: %+v\n\n"+generic_utils.Reset, req)
+
+// 	if err := s.handlers.OnReceiveTuple(req); err != nil {
+// 		// ERROR path: return JSON with OK=false
+// 		w.Header().Set("Content-Type", "application/json")
+// 		w.WriteHeader(http.StatusInternalServerError)
+// 		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+// 			OK:  false,
+// 			Err: fmt.Sprintf("failed to deliver tuple: %v", err),
+// 		})
+// 		log.Printf(generic_utils.Cyan+"[rainstorm_http_server] failed deliver_tuple for task %+v: %v\n\n"+generic_utils.Reset, req.TaskID, err)
+// 		return
+// 	}
+
+// 	if err := s.handlers.OnReceiveTuple(req); err != nil {
+// 		// ERROR path: return JSON with OK=false
+// 		w.Header().Set("Content-Type", "application/json")
+// 		w.WriteHeader(http.StatusInternalServerError)
+// 		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+// 			OK:  false,
+// 			Err: fmt.Sprintf("failed to deliver tuple: %v", err),
+// 		})
+// 		log.Printf(generic_utils.Cyan+"[rainstorm_http_server] failed deliver_tuple for task %+v: %v\n\n"+generic_utils.Reset, req.TaskID, err)
+// 		return
+// 	}
+
+// 	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled deliver_tuple for task %+v\n\n"+generic_utils.Reset, req.TaskID)
+
+// 	// SUCCESS path: OK=true JSON
+// 	w.Header().Set("Content-Type", "application/json")
+// 	w.WriteHeader(http.StatusOK)
+// 	_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+// 		OK: true,
+// 	})
+// }
+
 func (s *HTTPServer) handleDeliverTuple(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
-			OK:  false,
-			Err: "method not allowed",
-		})
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	defer r.Body.Close()
 
 	var req core.DeliverTupleRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
-			OK:  false,
-			Err: fmt.Sprintf("bad request: %v", err),
-		})
+		http.Error(w, fmt.Sprintf("bad request: %v", err), http.StatusBadRequest)
 		return
 	}
 	// Log request
 	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] received deliver_tuple request: %+v\n\n"+generic_utils.Reset, req)
 
-	if err := s.handlers.OnReceiveTuple(req); err != nil {
-		// ERROR path: return JSON with OK=false
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
-			OK:  false,
-			Err: fmt.Sprintf("failed to deliver tuple: %v", err),
-		})
-		log.Printf(generic_utils.Cyan+"[rainstorm_http_server] failed deliver_tuple for task %+v: %v\n\n"+generic_utils.Reset, req.TaskID, err)
+	if s.handlers.OnReceiveTuple == nil {
+		http.Error(w, "no deliver_tuple handler configured", http.StatusInternalServerError)
 		return
 	}
 
+	// Prepare a DeliverTupleResponse to send back to the sender
+	var resp core.DeliverTupleResponse
+
 	if err := s.handlers.OnReceiveTuple(req); err != nil {
-		// ERROR path: return JSON with OK=false
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
+		http.Error(w, fmt.Sprintf("failed to deliver tuple: %v", err), http.StatusInternalServerError)
+		resp = core.DeliverTupleResponse{
 			OK:  false,
-			Err: fmt.Sprintf("failed to deliver tuple: %v", err),
-		})
-		log.Printf(generic_utils.Cyan+"[rainstorm_http_server] failed deliver_tuple for task %+v: %v\n\n"+generic_utils.Reset, req.TaskID, err)
-		return
+			Err: err.Error(),
+		}
+	} else {
+		resp = core.DeliverTupleResponse{
+			OK: true,
+		}
 	}
 
 	log.Printf(generic_utils.Cyan+"[rainstorm_http_server] handled deliver_tuple for task %+v\n\n"+generic_utils.Reset, req.TaskID)
 
-	// SUCCESS path: OK=true JSON
+	// Send the response to sender
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(core.DeliverTupleResponse{
-		OK: true,
-	})
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (s *HTTPServer) handleTupleAck(w http.ResponseWriter, r *http.Request) {
