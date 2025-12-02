@@ -223,6 +223,8 @@ func (l *Leader) StopJob() error {
 	l.SourceExactlyOnceState = nil
 	l.finalStageCompleted = nil
 	l.JobStartTime = time.Time{} // reset
+	l.FinalStageTasksCompleted = false
+	l.PendingAcksReceived = false
 
 	// Clear TasksPerStage.
 	for s := range l.TasksPerStage {
