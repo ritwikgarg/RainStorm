@@ -39,6 +39,7 @@ type Leader struct {
 	JobStartTime             time.Time // <-- NEW: timestamp when job started
 	FinalStageTasksCompleted bool      // have all final stage tasks completed?
 	PendingAcksReceived      bool      // have all pending source ACKs been received?
+	jobStopping              bool
 	cancel                   func()
 }
 
@@ -163,6 +164,13 @@ func (l *Leader) StopJob() error {
 		return nil
 	}
 
+	// If a stop is already in progress, don't do it again.
+	if l.jobStopping {
+		l.mu.Unlock()
+		log.Println("[leader] StopJob: stop already in progress, ignoring")
+		return nil
+	}
+
 	if !l.FinalStageTasksCompleted {
 		l.mu.Unlock()
 		log.Printf("[leader] StopJob: final stage tasks not completed yet; cannot stop job\n")
@@ -177,6 +185,8 @@ func (l *Leader) StopJob() error {
 	log.Printf("[leader] StopJob: final stage tasks completed and all pending source ACKs received; proceeding to stop job\n")
 
 	// ----- No pending ACKs -> proceed with full shutdown -----
+	// Mark that we are now stopping; subsequent StopJob calls will bail out.
+	l.jobStopping = true
 
 	jobID := l.CurrentJobID
 	jobStart := l.JobStartTime
@@ -225,6 +235,7 @@ func (l *Leader) StopJob() error {
 	l.JobStartTime = time.Time{} // reset
 	l.FinalStageTasksCompleted = false
 	l.PendingAcksReceived = false
+	l.jobStopping = false
 
 	// Clear TasksPerStage.
 	for s := range l.TasksPerStage {
