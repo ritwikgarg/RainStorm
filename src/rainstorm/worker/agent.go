@@ -305,13 +305,10 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 					a.mu.Unlock()
 				}
 
-				// send ACK immediately
-				go func() {
-					if err := a.httpClient.SendTupleAck(upstreamWorker, req.Tuple.ID, ackForSource); err != nil {
-						log.Printf("[agent] failed to send tuple ACK for %v -> %v: %v",
-							req.Tuple.ID, upstreamWorker, err)
-					}
-				}()
+				// Do NOT send ACK immediately.
+				// Instead, log a DEFERRED_ACK so that the ACK will only be sent
+				// after the log batch (containing this record) is durably flushed.
+				tes.AppendDeferredACKRecord(req.Tuple.ID, upstreamWorker, ackForSource)
 
 				return nil
 			}
