@@ -233,6 +233,7 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 
 	a.mu.Unlock()
 
+	// 1) Graceful stop requested by leader → not a failure
 	if wasStopping {
 		_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited due to leader request at: %d\n", tr.req.TaskID, tr.ProcessId, time.Now().Unix())
 		// This was a deliberate Stop(); don't treat as failure.
@@ -240,13 +241,20 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 		return
 	}
 
-	// if exitErr == nil {
-	// 	log.Printf(generic_utils.Orange+"[worker-agent] task %+v exited cleanly\n"+generic_utils.Reset, taskID)
-	// 	return
-	// }
+	// 2) Everything else (Kill() from leader, real crash, etc.) is treated as FAILURE.
+	if exitErr == nil {
+		// synthesize a reason so we never pass nil to NotifyLeaderTaskFailed.
+		exitErr = fmt.Errorf("task %+v exited unexpectedly with no error from exec.Wait()", taskID)
+	}
 
-	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] task: %+v running on PID:%d exited with error: %v at: %d\n", tr.req.TaskID, tr.ProcessId, exitErr, time.Now().Unix())
-	log.Printf(generic_utils.Red+"[worker-agent] task %+v exited with error: %v, notifying leader\n"+generic_utils.Reset, taskID, exitErr)
+	_, _ = fmt.Fprintf(tr.LocalLogFile,
+		"[task-runtime] task: %+v running on PID:%d exited unexpectedly with error: %v at: %d\n",
+		tr.req.TaskID, tr.ProcessId, exitErr, time.Now().Unix())
+
+	log.Printf(generic_utils.Red+
+		"[worker-agent] task %+v exited unexpectedly with error: %v, notifying leader\n"+generic_utils.Reset,
+		taskID, exitErr)
+
 	go a.httpClient.NotifyLeaderTaskFailed(taskID, a.self, exitErr)
 }
 
