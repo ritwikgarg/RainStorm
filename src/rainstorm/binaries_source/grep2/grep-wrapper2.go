@@ -52,8 +52,8 @@ func init() {
 
 func main() {
 
-	if len(os.Args) < 3 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <pattern> <column-index>\n", os.Args[0])
+	if len(os.Args) < 2 {
+		fmt.Fprintf(os.Stderr, "Usage: %s <pattern> \n", os.Args[0])
 		os.Exit(1)
 	}
 
@@ -61,11 +61,11 @@ func main() {
 	pattern := os.Args[1]
 
 	// column index to extract
-	colIndex := atoiOrExit(os.Args[2])
+	// colIndex := atoiOrExit(os.Args[2])
 
 	sc := bufio.NewScanner(os.Stdin)
 
-	logger.Println("Program started. Pattern =", pattern, " Column =", colIndex)
+	logger.Println("Program started. Pattern =", pattern)
 
 	for sc.Scan() {
 		line := sc.Text()
@@ -159,12 +159,12 @@ func emitDone(id TupleID) {
 	logger.Println("Emitted DONE tuple:", string(b))
 }
 
-func atoiOrExit(s string) int {
-	var x int
-	_, err := fmt.Sscanf(s, "%d", &x)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "invalid column index: %s\n", s)
-		os.Exit(1)
-	}
-	return x
-}
+// func atoiOrExit(s string) int {
+// 	var x int
+// 	_, err := fmt.Sscanf(s, "%d", &x)
+// 	if err != nil {
+// 		fmt.Fprintf(os.Stderr, "invalid column index: %s\n", s)
+// 		os.Exit(1)
+// 	}
+// 	return x
+// }
