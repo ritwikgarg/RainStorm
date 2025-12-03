@@ -1051,8 +1051,8 @@ Commands:
 			fmt.Printf("  ExactlyOnce    = %v\n", config.JobConfig.ExactlyOnce)
 			fmt.Printf("  Autoscale      = %v\n", config.JobConfig.Autoscale)
 			fmt.Printf("  InputRate      = %d\n", config.JobConfig.InputRate)
-			fmt.Printf("  LowWatermark   = %d\n", config.JobConfig.LowWatermark)
-			fmt.Printf("  HighWatermark  = %d\n", config.JobConfig.HighWatermark)
+			fmt.Printf("  LowWatermark   = %f\n", config.JobConfig.LowWatermark)
+			fmt.Printf("  HighWatermark  = %f\n", config.JobConfig.HighWatermark)
 
 			if err := cli.cmdStartRainstorm(config); err != nil {
 				fmt.Fprintln(os.Stderr, "error starting rainstorm job:", err)

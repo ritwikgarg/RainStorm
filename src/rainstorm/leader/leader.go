@@ -120,7 +120,7 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 
 	// --- create ResourceManager for this job if autoscaling is enabled ---
 	if cfg.JobConfig.Autoscale {
-		log.Printf("[leader] StartJob: autoscale enabled; starting ResourceManager (LW=%d, HW=%d)\n",
+		log.Printf("[leader] StartJob: autoscale enabled; starting ResourceManager (LW=%f, HW=%f)\n",
 			cfg.JobConfig.LowWatermark, cfg.JobConfig.HighWatermark)
 
 		rm := NewResourceManager(
