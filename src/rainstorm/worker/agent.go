@@ -173,6 +173,19 @@ func (a *Agent) StopTask(t core.StopTaskRequest) (core.WorkerInfo, error) {
 		return core.WorkerInfo{}, nil
 	}
 
+	// only drain if:
+	//  - this is a last-stage task, AND
+	//  - it has NOT yet had EOS delivered to its runtime via handleEOSForTask.
+	if a.isLastStageTask(t.TaskID) && !a.hasDeliveredEOSToRuntime(t.TaskID) {
+		log.Printf("[worker-agent] StopTask: task %+v is last stage and has NOT seen EOS; draining with synthetic EOS before stopping\n", t.TaskID)
+		a.drainFinalStageTask(t.TaskID)
+
+		// small delay to let the operator process EOS and emit results.
+		time.Sleep(500 * time.Millisecond)
+	} else if a.isLastStageTask(t.TaskID) {
+		log.Printf("[worker-agent] StopTask: task %+v is last stage but has already processed EOS; skipping synthetic EOS\n", t.TaskID)
+	}
+
 	if err := tr.Stop(); err != nil {
 		log.Printf(generic_utils.Red+"[worker-agent] failed to stop task runtime: %v\n"+generic_utils.Reset, err)
 		return core.WorkerInfo{}, fmt.Errorf("failed to stop task runtime: %w", err)
@@ -746,4 +759,52 @@ func (a *Agent) taskMetricsLoop(taskID core.TaskID, st *TaskMetricsState) {
 			}(taskID, rate)
 		}
 	}
+}
+
+func (a *Agent) drainFinalStageTask(t core.TaskID) {
+	a.mu.Lock()
+	tr, ok := a.tasks[t]
+	a.mu.Unlock()
+
+	if !ok {
+		log.Printf("[worker-agent] drainFinalStageTask: no such task %+v\n", t)
+		return
+	}
+
+	// Synthetic EOS tuple – ID only needs to look like some upstream
+	eosID := core.TupleID{
+		Stage:     t.Stage - 1,
+		TaskIndex: 0,
+		Seq:       0,
+	}
+	eosTuple := core.Tuple{
+		ID:   eosID,
+		Type: core.EOS,
+	}
+
+	log.Printf("[worker-agent] drainFinalStageTask: injecting synthetic EOS into last-stage task %+v\n", t)
+
+	// Deliver EOS directly to the runtime, bypassing handleEOSForTask.
+	// We want the operator to flush immediately for an autoscale stop.
+	if err := tr.Deliver(eosTuple); err != nil {
+		log.Printf("[worker-agent] drainFinalStageTask: failed to deliver EOS to %+v: %v\n", t, err)
+	}
+}
+
+func (a *Agent) hasDeliveredEOSToRuntime(tid core.TaskID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st, ok := a.TaskEOSState[tid]
+	return ok && st.DeliveredToRuntime
+}
+
+func (a *Agent) isLastStageTask(tid core.TaskID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.taskMap) == 0 {
+		return false
+	}
+	// stages are 0..N-1
+	lastStage := len(a.taskMap) - 1
+	return tid.Stage == lastStage
 }
