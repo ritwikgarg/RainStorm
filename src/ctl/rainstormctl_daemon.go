@@ -167,11 +167,11 @@ func parseRainstormArgs(args []string) (*core.RainstormConfig, error) {
 		return nil, fmt.Errorf("RainStorm: invalid INPUT_RATE %q", tail[4])
 	}
 
-	lowW, err := strconv.Atoi(tail[5])
+	lowW, err := strconv.ParseFloat(tail[5], 64)
 	if err != nil {
 		return nil, fmt.Errorf("RainStorm: invalid low watermark %q", tail[5])
 	}
-	highW, err := strconv.Atoi(tail[6])
+	highW, err := strconv.ParseFloat(tail[6], 64)
 	if err != nil {
 		return nil, fmt.Errorf("RainStorm: invalid high watermark %q", tail[6])
 	}
@@ -484,7 +484,6 @@ func (c *client) cmdAppend(localFileName, hydfsName, consistencyLevel string) er
 	}
 	return nil
 }
-
 
 // get <HyDFSfilename> <localfilename> [consistency(one|quorum|all)]
 // GET /v1/user/files/content?hydfs_file_name=...&local_file_name=...&min_replies=...

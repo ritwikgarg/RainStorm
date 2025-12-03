@@ -234,8 +234,8 @@ func LoadFromFlags() (Config, error) {
 	flag.BoolVar(&def.RainstormConfig.JobConfig.ExactlyOnce, "exactly-once", def.RainstormConfig.JobConfig.ExactlyOnce, "whether to use exactly-once processing")
 	flag.BoolVar(&def.RainstormConfig.JobConfig.Autoscale, "autoscale", def.RainstormConfig.JobConfig.Autoscale, "whether to enable autoscaling")
 	flag.IntVar(&def.RainstormConfig.JobConfig.InputRate, "input-rate", def.RainstormConfig.JobConfig.InputRate, "input rate (tuples/sec) for source stage")
-	flag.IntVar(&def.RainstormConfig.JobConfig.LowWatermark, "low-watermark", def.RainstormConfig.JobConfig.LowWatermark, "low watermark for autoscaling")
-	flag.IntVar(&def.RainstormConfig.JobConfig.HighWatermark, "high-watermark", def.RainstormConfig.JobConfig.HighWatermark, "high watermark for autoscaling")
+	flag.Float64Var(&def.RainstormConfig.JobConfig.LowWatermark, "low-watermark", def.RainstormConfig.JobConfig.LowWatermark, "low watermark for autoscaling")
+	flag.Float64Var(&def.RainstormConfig.JobConfig.HighWatermark, "high-watermark", def.RainstormConfig.JobConfig.HighWatermark, "high watermark for autoscaling")
 
 	// hydfs flags
 	flag.StringVar(&def.HydfsHTTP, "hydfs-http", def.HydfsHTTP, "HyDFS HTTP addr (:port or ip:port)")
