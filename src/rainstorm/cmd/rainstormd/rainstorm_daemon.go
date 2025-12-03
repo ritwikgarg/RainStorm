@@ -65,6 +65,7 @@ func Run(cfg config.Config, st *store.Store, selfNodeID nodeid.NodeID) (*Rainsto
 			OnGetTaskMap:              newleader.GetTaskMap,
 			OnTupleAck:                newleader.HandleTupleAck,
 			OnFinalStageTaskCompleted: newleader.HandleFinalStageTaskCompleted,
+			OnTaskMetrics:             newleader.ReportTaskInputRate,
 		}
 
 	} else {

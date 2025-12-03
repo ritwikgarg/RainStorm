@@ -81,8 +81,8 @@ type JobConfig struct {
 	ExactlyOnce   bool                `json:"exactly_once"`
 	Autoscale     bool                `json:"autoscale"`
 	InputRate     int                 `json:"input_rate"`
-	LowWatermark  int                 `json:"low_watermark"`
-	HighWatermark int                 `json:"high_watermark"`
+	LowWatermark  float64             `json:"low_watermark"`
+	HighWatermark float64             `json:"high_watermark"`
 }
 
 type RainstormConfig struct {

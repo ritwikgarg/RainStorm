@@ -451,6 +451,65 @@ func (c *HTTPClient) NotifyLeaderFinalStageTaskCompleted(taskID core.TaskID, wor
 	return nil
 }
 
+// ReportTaskMetrics sends per-task input rate to the leader.
+func (c *HTTPClient) ReportTaskMetrics(taskID core.TaskID, rate float64) error {
+	req := core.TaskMetricsReportRequest{
+		TaskID:    taskID,
+		InputRate: rate,
+	}
+
+	body, err := json.Marshal(&req)
+	if err != nil {
+		log.Printf(generic_utils.Red+
+			"[rainstorm-worker-agent-http-client] failed to marshal TaskMetricsReportRequest for %+v: %v\n"+
+			generic_utils.Reset, taskID, err)
+		return err
+	}
+
+	if c.Config.Introducer == "" {
+		log.Printf(generic_utils.Red+
+			"[rainstorm-worker-agent-http-client] Introducer is empty, cannot report metrics for %+v\n"+
+			generic_utils.Reset, taskID)
+		return fmt.Errorf("no introducer configured")
+	}
+
+	// derive leader endpoint from Introducer.
+	introducerCName := strings.Split(c.Config.Introducer, ":")[0]
+	if introducerCName == "" {
+		log.Printf(generic_utils.Red+
+			"[rainstorm-worker-agent-http-client] failed to split Introducer address %s\n"+
+			generic_utils.Reset, c.Config.Introducer)
+		return fmt.Errorf("invalid introducer address: %s", c.Config.Introducer)
+	}
+
+	leaderEndpoint := introducerCName + c.Config.RainstormHTTP
+
+	url := fmt.Sprintf("%s/leader/task_metrics", leaderEndpoint)
+	url = http_utils.EnsureHTTPBase(url)
+
+	log.Printf(generic_utils.Pink+
+		"[rainstorm-worker-agent-http-client] sending task_metrics to %s for task %+v (rate=%.2f)\n"+
+		generic_utils.Reset, url, taskID, rate)
+
+	resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf(generic_utils.Red+
+			"[rainstorm-worker-agent-http-client] http POST %s failed for task_metrics %+v: %v\n"+
+			generic_utils.Reset, url, taskID, err)
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf(generic_utils.Red+
+			"[rainstorm-worker-agent-http-client] task_metrics request to %s returned %s for task %+v\n"+
+			generic_utils.Reset, leaderEndpoint, resp.Status, taskID)
+		return fmt.Errorf("task_metrics returned %s", resp.Status)
+	}
+
+	return nil
+}
+
 func (c *HTTPClient) SendTuple(toWorker core.WorkerInfo, forTaskID core.TaskID, t core.Tuple, taskMapVersion int64) error {
 	req := core.DeliverTupleRequest{
 		TaskID:         forTaskID, // Contains information about which task on the worker to deliver to

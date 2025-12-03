@@ -30,6 +30,15 @@ type Agent struct {
 	Handlers         server.Handlers
 	Config           config.Config
 	TaskEOSState     map[core.TaskID]*TaskEOSState // unified EOS state for all stages
+
+	// ---  metrics tracking ---
+	metricsMu   sync.Mutex
+	taskMetrics map[core.TaskID]*TaskMetricsState
+}
+
+type TaskMetricsState struct {
+	Count uint64        // number of input tuples seen since last report
+	quit  chan struct{} // per-task stop signal
 }
 
 type TaskEOSState struct {
@@ -50,6 +59,7 @@ func NewAgent(leaderAddr string, self core.WorkerInfo, httpClient *client.HTTPCl
 		httpClient:       httpClient,
 		Config:           config,
 		TaskEOSState:     make(map[core.TaskID]*TaskEOSState),
+		taskMetrics:      make(map[core.TaskID]*TaskMetricsState),
 	}
 
 	a.Handlers = server.Handlers{
@@ -125,6 +135,17 @@ func (a *Agent) StartTask(req core.StartTaskRequest) (core.WorkerInfo, error) {
 	_, _ = fmt.Fprintf(tr.LocalLogFile, "[task-runtime] started task: %+v with operator=%s running on PID: %d at: %s\n\n", tr.req.TaskID, tr.req.Operator, tr.ProcessId, time.Now().Format(time.RFC3339))
 
 	a.tasks[req.TaskID] = tr
+
+	// Initialize per-task metrics state and start its loop.
+	a.metricsMu.Lock()
+	if _, ok := a.taskMetrics[req.TaskID]; !ok {
+		st := &TaskMetricsState{
+			quit: make(chan struct{}),
+		}
+		a.taskMetrics[req.TaskID] = st
+		go a.taskMetricsLoop(req.TaskID, st)
+	}
+	a.metricsMu.Unlock()
 
 	// Log success
 	log.Printf(generic_utils.Blue+"[worker-agent] started task %+v on worker %v\n\n"+generic_utils.Reset, req.TaskID, a.self.NodeID)
@@ -237,6 +258,15 @@ func (a *Agent) handleTaskExit(taskID core.TaskID, exitErr error, wasStopping bo
 	// Clean up EOS state for this task
 	delete(a.TaskEOSState, taskID)
 
+	// remove metrics state for this task
+	a.metricsMu.Lock()
+	if st, ok := a.taskMetrics[taskID]; ok {
+		// close the per-task quit channel to stop its metrics loop
+		close(st.quit)
+		delete(a.taskMetrics, taskID)
+	}
+	a.metricsMu.Unlock()
+
 	// if a.tasks is empty, reset CurrentJobID
 	if len(a.tasks) == 0 {
 		a.CurrentJobID = ""
@@ -292,6 +322,10 @@ func (a *Agent) ProcessIncomingTuple(req core.DeliverTupleRequest) error {
 			generic_utils.Reset, req.TaskID, req.TaskMapVersion, version)
 		return fmt.Errorf("stale task map version received in tuple. received: %d , current: %d",
 			req.TaskMapVersion, version)
+	}
+
+	if req.Tuple.Type == core.Data {
+		a.recordInputTupleForMetrics(req.TaskID)
 	}
 
 	// EO: duplicate detection for consumer side.
@@ -665,4 +699,51 @@ func (a *Agent) handleEOSForTask(
 				destTask, err)
 		}
 	}()
+}
+
+func (a *Agent) recordInputTupleForMetrics(taskID core.TaskID) {
+	a.metricsMu.Lock()
+	state, ok := a.taskMetrics[taskID]
+	// Initialize if not present
+	if !ok {
+		state = &TaskMetricsState{
+			quit: make(chan struct{}),
+		}
+		a.taskMetrics[taskID] = state
+
+		go a.taskMetricsLoop(taskID, state)
+	}
+	a.metricsMu.Unlock()
+
+	atomic.AddUint64(&state.Count, 1)
+}
+
+// taskMetricsLoop runs a per-task loop that periodically reports
+// input tuple rates to the leader.
+func (a *Agent) taskMetricsLoop(taskID core.TaskID, st *TaskMetricsState) {
+	interval := time.Second
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-st.quit:
+			log.Printf("[worker-agent] stopped metrics loop for task %+v\n", taskID)
+			return
+
+		case <-ticker.C:
+			// Grab and reset counter atomically
+			count := atomic.SwapUint64(&st.Count, 0)
+			rate := float64(count) / interval.Seconds()
+
+			// Don't spam leader with zeros if you don't want to; optional:
+			// if count == 0 { continue }
+
+			go func(id core.TaskID, r float64) {
+				if err := a.httpClient.ReportTaskMetrics(id, r); err != nil {
+					log.Printf("[worker-agent] failed to report metrics for task %+v: %v\n", id, err)
+				}
+			}(taskID, rate)
+		}
+	}
 }

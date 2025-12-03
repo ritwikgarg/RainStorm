@@ -39,6 +39,7 @@ type Leader struct {
 	JobStartTime             time.Time // <-- NEW: timestamp when job started
 	FinalStageTasksCompleted bool      // have all final stage tasks completed?
 	PendingAcksReceived      bool      // have all pending source ACKs been received?
+	ResourceMgr              *ResourceManager
 	jobStopping              bool
 	cancel                   func()
 }
@@ -64,6 +65,7 @@ func NewLeader(ctx context.Context, st *store.Store, httpClient *client.HTTPClie
 		OnKillTaskFromUser: l.KillTaskRequestFromUser,
 		OnGetTaskMap:       l.GetTaskMap,
 		OnTupleAck:         l.HandleTupleAck,
+		OnTaskMetrics:      l.ReportTaskInputRate,
 		// OnStart/OnStop can be nil on leader
 	}
 
@@ -115,6 +117,24 @@ func (l *Leader) StartJob(cfg core.RainstormConfig) (core.RainstormConfig, error
 	l.JobInitialized = true
 	l.JobStartTime = time.Now()                        // mark job start on leader
 	l.finalStageCompleted = make(map[core.TaskID]bool) // reset per job
+
+	// --- create ResourceManager for this job if autoscaling is enabled ---
+	if cfg.JobConfig.Autoscale {
+		log.Printf("[leader] StartJob: autoscale enabled; starting ResourceManager (LW=%d, HW=%d)\n",
+			cfg.JobConfig.LowWatermark, cfg.JobConfig.HighWatermark)
+
+		rm := NewResourceManager(
+			l,
+			cfg.JobConfig.LowWatermark,
+			cfg.JobConfig.HighWatermark,
+			2*time.Second, // check interval
+		)
+		l.ResourceMgr = rm
+		rm.Start()
+	} else {
+		log.Printf("[leader] StartJob: autoscale disabled for this job\n")
+		l.ResourceMgr = nil
+	}
 
 	// oldTaskMap is empty at first job start
 	oldTaskMap := make(map[int]map[int]core.WorkerInfo)
@@ -190,6 +210,7 @@ func (l *Leader) StopJob() error {
 
 	jobID := l.CurrentJobID
 	jobStart := l.JobStartTime
+	rm := l.ResourceMgr
 
 	log.Printf("[leader] StopJob: stopping current job %s\n", l.CurrentJobID)
 
@@ -249,7 +270,16 @@ func (l *Leader) StopJob() error {
 	l.RainstormConfig.RainstormSourceFileName = ""
 	l.RainstormConfig.HydfsDestFileName = ""
 	l.RainstormConfig = core.RainstormConfig{}
+
+	// clear ResourceMgr pointer (actual Stop happens after unlock)
+	l.ResourceMgr = nil
+
 	l.mu.Unlock()
+
+	if rm != nil {
+		log.Printf("[leader] StopJob: stopping ResourceManager\n")
+		rm.Stop()
+	}
 
 	if !jobStart.IsZero() {
 		elapsed := time.Since(jobStart)
@@ -729,6 +759,9 @@ func (l *Leader) handleTaskJoinWithoutLock(t core.TaskID) {
 	}
 
 	l.taskMap[t.Stage][t.TaskIndex] = l.workers[best]
+
+	// keep TasksPerStage up to date for this stage.
+	l.TasksPerStage[t.Stage]++
 }
 
 // handleTaskFailureWithoutLock handles a killed task: it reassigns the same

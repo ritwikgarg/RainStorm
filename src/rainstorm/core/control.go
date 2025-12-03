@@ -85,3 +85,8 @@ type FinalStageTaskCompletedRequest struct {
 	TaskID     TaskID     `json:"task"`
 	WorkerInfo WorkerInfo `json:"worker_info"`
 }
+
+type TaskMetricsReportRequest struct {
+	TaskID    TaskID  `json:"task_id"`
+	InputRate float64 `json:"input_rate"` // tuples per second
+}
