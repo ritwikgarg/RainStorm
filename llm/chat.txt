@@ -1,528 +1,1075 @@
-Question: In cassandra lets say I have a RF of 3 and hence a quorum of 2, if lets say 2 of those 3 nodes die, does a get request get served?
-Answer: Short answer: **it depends on the consistency level of the read.**
+Question: Before writing any code, I want to figure out some details. 1. In order to guarantee exactly-once semantics, what should each worker node be logging in order to be able to restart any failed tasks? 2. How would the task allocation work? How does the leader decide that tasks are equally distributed? How does a task at one stage get to know which task on which machine it needs to send the processed tuple to? How are failed tasks handled and how are updates sent to the worker nodes? Does the worker node check the key of the tuple in order to decide which task to send the data to? For the aggregate task, the key has to be taken into consideration, but what about the rest of the tasks? How will autoscaling be handled? 3. What all will the leader be responsible for?
+Answer: Nice, you’re asking exactly the right questions *before* coding.
 
-* **If you read at `QUORUM` (need 2 of 3):** with 2 replicas down, you can’t reach quorum → the read **fails** (Unavailable/Timeout).
-* **If you read at `ONE` or `LOCAL_ONE`:** the coordinator can read from the **single surviving replica**, so the read **succeeds** (but could be stale if a recent write hadn’t reached that node yet).
-* **`ANY` doesn’t apply to reads** (writes only).
-* Some drivers used to offer a *downgrading consistency* retry policy; if enabled, they might retry at a lower CL and succeed, but that trades off consistency and is generally discouraged.
-
-Rule of thumb: for strong guarantees, ensure your **read CL + write CL > RF**. With RF=3 and 2 nodes down, only `ONE`/`LOCAL_ONE` reads are possible; `QUORUM`/`ALL` reads are not.
-
-
-Question: What if I send a write request? If the write gets written on one of the nodes, but the other 2 are down, how is it handled?
-Answer: Good question — this gets into **how Cassandra handles writes and consistency guarantees.**
-
-Let’s use your example:
-Replication Factor (**RF**) = 3 → data is stored on 3 replicas (say nodes A, B, C).
-Two nodes (B, C) are **down**, only A is **up**.
+I’ll answer in the same numbering.
 
 ---
 
-### 1. How writes are handled depends on the **consistency level (CL)**
+## 1. What each worker / task should log for exactly-once
 
-#### 🟢 **Write at CL = ONE**
+From the spec, each **task** has an append-only log in HyDFS that lets it reconstruct which tuples it has processed and which have been acknowledged by the next stage, and a restarted task must reuse the same identity and log. 
 
-* Coordinator only waits for **1 acknowledgment**.
-* Node A acknowledges (success), and the coordinator returns success to the client.
-* The write is also **hinted** for the down replicas (B, C) — Cassandra stores “**hints**” on the coordinator or another node.
-* When B and C come back, the coordinator (or the node with the hint) replays those hints so B and C eventually get the missing data (**hinted handoff**).
+So think “per-task durable message log”, not just debug logs.
 
-Result: ✅ **Write succeeds**, but temporarily only 1 node has the data.
-Consistency = *eventual* (until repair/hints replay).
+### a) Tuple IDs
 
----
+First, define a globally unique tuple ID used across all stages:
 
-#### 🟡 **Write at CL = QUORUM**
+* `tuple_id = (stage_id, task_id, local_seq_no)`
 
-* Coordinator must get **acknowledgment from 2 of 3 replicas**.
-* Only A is alive → can’t get quorum → **write fails** with `UnavailableException` (if nodes are down) or `WriteTimeoutException` (if they’re slow).
+  * `stage_id`: 0..Nstages (source can be stage 0)
+  * `task_id`: 0..(num_tasks_in_stage-1)
+  * `local_seq_no`: monotonically increasing per task
 
-Result: ❌ **Write fails**, because quorum can’t be reached.
+You include this `tuple_id` in every message between stages so receivers can detect duplicates.
 
----
+### b) What each task logs
 
-#### 🔴 **Write at CL = ALL**
+For each *logical task* (including the source “stage”), its log should record four kinds of events:
 
-* Must get ACKs from **all 3 replicas**.
-* Only 1 available → write **fails**.
+1. **Input processed (for dedup + replay):**
+   When a task finishes processing an input tuple:
 
-Result: ❌ **Write fails**, guaranteeing strong consistency but no availability.
+   * `IN_PROCESSED <in_tuple_id> <sender_task_id>`
+   * Optionally: original key and value if helpful for debugging or replay sanity checks.
 
----
+2. **Outgoing tuple sent:**
+   For each outgoing tuple(s) produced by processing an input:
 
-### 2. Hinted Handoff and Repair
+   * `OUT_SENT <out_tuple_id> <dest_stage_id> <dest_task_id> <in_tuple_id>`
+   * The link back to `<in_tuple_id>` is helpful but not strictly required.
 
-Even when a write is accepted at CL=ONE, Cassandra ensures durability and eventual consistency through:
+3. **Outgoing tuple acknowledged by next stage:**
+   When you receive an ACK from the downstream task:
 
-* **Hinted Handoff:** coordinator stores “hints” for down nodes, replays them later.
-* **Read Repair / Anti-entropy repair:** background processes (or triggered manually via `nodetool repair`) sync up replicas to converge data.
+   * `OUT_ACKED <out_tuple_id> <dest_stage_id> <dest_task_id>`
 
----
+4. **(For aggregation tasks) State updates:**
+   Even though the spec says you won’t *fail* aggregation tasks, they still need to filter duplicates. 
+   At minimum they should log:
 
-### ✅ Summary Table
+   * `AGG_UPDATE <key> <new_aggregate_value_or_delta>`
+   * `IN_PROCESSED <in_tuple_id> <sender_task_id>` as above, so they can ignore duplicate inputs.
 
-| Consistency Level | Nodes Required | With 2 Down | Result  | Notes                                      |
-| ----------------- | -------------- | ----------- | ------- | ------------------------------------------ |
-| ONE / LOCAL_ONE   | 1              | ✅           | Success | Eventual consistency                       |
-| QUORUM            | 2              | ❌           | Failure | Strong consistency violated                |
-| ALL               | 3              | ❌           | Failure | Strongest consistency, lowest availability |
+You can batch these (e.g., flush every N records) to reduce HyDFS overhead; the spec explicitly allows batching. 
 
----
+### c) What happens on restart
 
-**TL;DR:**
-If 2 of 3 replicas are down, **writes at CL=ONE succeed**, but are only stored on the surviving replica and replayed to the others when they recover.
-**Writes at CL=QUORUM or ALL fail**, since you can’t get enough acknowledgments.
+When the leader restarts a failed task (with the exact same logical identity — same `stage_id` and `task_id`), the new process:
 
-Question: 🟡 Write at CL = QUORUM
+1. **Replays the log file from HyDFS**:
 
-Coordinator must get acknowledgment from 2 of 3 replicas.
+   * Build an in-memory set `processed_inputs = {in_tuple_id}` from `IN_PROCESSED`.
+   * Build an in-memory set `acked_outputs = {out_tuple_id}` from `OUT_ACKED`.
+   * Optionally a map `out_to_dest = {out_tuple_id -> (dest_stage, dest_task)}` from `OUT_SENT`.
+   * For aggregators, rebuild per-key state from `AGG_UPDATE` records (if you care about restart; not strictly needed per spec but nice).
 
-Only A is alive → can’t get quorum → write fails with UnavailableException (if nodes are down) or WriteTimeoutException (if they’re slow).
+2. **Avoid reprocessing inputs**:
 
-Result: ❌ Write fails, because quorum can’t be reached.
+   * When a tuple arrives from the previous stage, if its `tuple_id` is in `processed_inputs`, the task:
 
+     * **Does not re-run user code**, but
+     * Resends any corresponding `OUT_SENT` tuples that are not in `acked_outputs` (or just re-ACKs upstream if all outputs already acked).
 
-What if the write got written on one node but quorum wasn't met. What happens to the write that got written on that node?
+3. **Resend unacked outputs**:
 
-Answer: Excellent — this is one of the most subtle (and most important) parts of Cassandra’s write path. Let’s break it down precisely.
+   * Iterate over `OUT_SENT` entries; for any `out_tuple_id` not in `acked_outputs`, re-send to the downstream task.
+   * Downstream tasks will see the same `tuple_id` again, detect it as a duplicate, drop it, but re-ACK.
 
-You’re asking:
+This is enough to achieve “exactly-once” (logically) in the presence of failures.
 
-> What if a write **partially succeeds** — one replica wrote it, but the coordinator **did not get quorum** acknowledgments (so the client sees a failure)?
-
-Let’s walk through what actually happens internally.
-
----
-
-## 🔹 Step-by-Step: What Happens During a Partial Write (CL = QUORUM, RF = 3)
-
-Suppose:
-
-* Replication factor (**RF**) = 3 → replicas are A, B, C.
-* You send a write at **CL = QUORUM (2)**.
-* The **coordinator** sends the mutation to all 3 replicas.
-* Only **A** responds before timeout (B and C are down or slow).
-
-### Result:
-
-* The coordinator **did not get 2 ACKs**, so it **returns a failure** to the client.
-
-  * → Client sees `WriteTimeoutException` or `UnavailableException`.
-
-But…
-
-* Node **A actually persisted the write** locally to its **commit log** and **memtable** before acknowledging.
-
-  * So, that data **exists** on A, even though the client got an error.
+Workers will also have **debug logs** (via MP1) that log events like “starting task X”, “restarting task Y”, etc., but those are not part of the correctness story, just debugging.
 
 ---
 
-## 🔹 What Happens Next (After Failure)
+## 2. Task allocation, routing, failures, keys, autoscaling
 
-There are a few possible outcomes depending on the situation:
+I’ll break this into subparts.
 
-### 1. **Coordinator could retry automatically (optional)**
+### 2.a. How task allocation works & “equal” distribution
 
-If the failure was due to timeouts and not a total outage, the coordinator *may* still send the mutation to other replicas (late), even after sending an error back to the client. So the data might still reach other replicas eventually.
+You have:
 
-### 2. **Hinted handoff (if replicas were down)**
+* `N` machines.
+* `Nstages` stages.
+* `T_s` tasks per stage `s` (initially all equal to `Ntasks_per_stage`, then autoscale may change some).
 
-If B and C were **unreachable**, the coordinator stores **hints** for them — so when they come back up, those hints are replayed and B, C eventually get the write.
-However, note:
-Since the write “failed” at CL=QUORUM, **hinted handoff doesn’t guarantee the client’s write succeeded**, it just ensures eventual propagation if the write did reach the coordinator.
+The **leader** owns the global mapping:
 
-### 3. **If the coordinator also failed mid-flight**
+* `task_id = (stage_id, index)`, where `index ∈ [0, T_s-1]`
+* `task_location[stage_id][index] = worker_node_id`
 
-Then it’s possible some replicas got the write, some didn’t. Cassandra can’t roll back — it’s an *eventually consistent system*, so later **read repair** or **anti-entropy repair** (`nodetool repair`) will reconcile replicas.
+A simple and sufficient allocation rule:
+
+* Enumerate all tasks in some deterministic order (e.g., by stage, then index),
+* Assign them to workers in **round-robin** or by filling each worker up until `ceil(total_tasks / N)` so that:
+
+  * each worker gets either `⌊total/N⌋` or `⌈total/N⌉` tasks.
+
+That makes “equal distribution” mean: difference in #tasks per worker ≤ 1.
+
+The leader pushes this mapping to all workers so that each worker knows:
+
+* which tasks it owns,
+* where every other task (by `(stage_id, task_index)`) lives.
+
+### 2.b. How a task knows where to send a processed tuple
+
+Between stage `s` and stage `s+1`, the spec says:
+
+> “The stream between two stages is partitioned by a key… You could use hash partitioning on the key modulo the number of tasks in the next stage. Each key must be assigned to exactly one task in a stage.” 
+
+So **every sender task uses the key to route**, regardless of operator type:
+
+1. Each tuple has a **key** and a **value**.
+2. Sender task in stage `s` computes:
+
+   * `dest_task_index = hash(key) mod T_{s+1}`
+3. It then looks up:
+
+   * `dest_worker = task_location[s+1][dest_task_index]`
+4. And sends the tuple (with `tuple_id`, key, value) to that worker.
+
+So:
+
+* The leader decides `T_{s+1}` and the mapping from indices to workers.
+* Workers use a fixed **hash(key)** + this mapping to decide where to send tuples.
+
+### 2.c. Keys: aggregate vs other operators
+
+> “Note that this type of operator [AggregateByKey] must remember the state across invocations.” 
+
+* **AggregateByKey stage**:
+
+  * Needs all tuples with the same key to go to the **same task**.
+  * So key-based hash partitioning is essential to correctness.
+
+* **Filter and Transform stages**:
+
+  * These are stateless, so they *don’t logically need* key-aware routing for correctness.
+  * But the framework spec still talks in terms of “key partitioning” between stages, so it’s simplest to **always use key-based hashing** for all stages.
+  * They may ignore the key in the user code, but the runtime still uses it for partitioning.
+
+So to answer your direct question:
+
+> Does the worker node check the key of the tuple in order to decide which task to send the data to?
+
+Yes — for routing **to the next stage**, every worker checks the tuple’s key and uses `hash(key) mod num_tasks_in_next_stage` to choose `(stage, task_index)`.
+
+### 2.d. Handling failed tasks and distributing updates
+
+Failures in the MP are triggered by “killing a specific task of a stage” (not HyDFS). 
+
+**Detection:**
+
+* Use MP2’s failure detector / heartbeats between the leader and worker processes.
+* Each worker can also send periodic “I’m alive + task list” updates to the leader.
+
+**On task failure:**
+
+1. The leader decides that a given logical task `(stage_id, task_index)` is dead.
+2. It chooses some (possibly different) worker to host the **same logical task id**.
+3. It tells that worker:
+
+   * “Start task `(stage_id, task_index)` with operator X, args Y, log path Z.”
+4. The new task replays its log as in §1c.
+
+**Updating routing info:**
+
+* The leader maintains a versioned routing table: `version_k: task_location`.
+* When it moves a task, it increments the version and **broadcasts** the new mapping to all workers.
+* Workers switch from `version_k` to `version_{k+1}` atomically (e.g., after they receive the full table).
+
+**What about messages in flight / resends?**
+
+* Senders keep resending unacked tuples.
+* Once they switch to the new mapping, they’ll send resends to the new worker hosting `(stage_id, task_index)`.
+* The restarted task:
+
+  * Replays log, knows which inputs it already processed → drops duplicates but ACKs them.
+  * Re-sends any outputs that weren’t ACKed by downstream.
+
+This ties together the logging and failure handling to maintain exactly-once.
+
+### 2.e. Autoscaling
+
+Spec recap:
+
+* Autoscaling is **enabled** only when `autoscale_enabled = true`.
+* Exactly-once is **disabled** in that mode; only at-least-once (no drops) is required. 
+* No failures are injected during runs with autoscaling turned on. 
+* A central ResourceManager (RM) on the leader can monitor per-task loads and scale stages (not including a stateful aggregate stage, which you can skip). 
+
+**Measuring load:**
+
+* Each task periodically reports:
+
+  * `tuples_received_since_last_report` and a timestamp.
+* RM aggregates per-stage input rate:
+
+  * `stage_input_rate = sum(task_i_rate)` (tuples/sec).
+* Average per-task rate:
+
+  * `avg_rate = stage_input_rate / T_s`.
+
+**Scaling rules (per stage s):**
+
+* If `avg_rate < LW` → scale **down** by 1 task.
+* If `avg_rate > HW` → scale **up** by 1 task.
+* Do this within N seconds of crossing a watermark (as required by spec).
+
+**Scale-out (add 1 task):**
+
+1. Leader creates new logical task `(s, T_s)` and assigns it to some worker.
+2. Updates `T_s ← T_s + 1` and routing table version.
+3. Broadcasts updated table to all tasks in stages `s-1` and `s` (and possibly `s+1`).
+4. From then on, senders use `hash(key) mod T_s` (the new number).
+
+   * Some keys will now map to the new task; others stay where they are.
+5. At-least-once is preserved because:
+
+   * Messages may be resent and duplicated, but not dropped.
+
+**Scale-in (remove 1 task):**
+
+We have to avoid dropping tuples, but we can allow duplicates.
+
+One simple, reasonably correct approach is:
+
+1. Pick a task index to remove, say `k = T_s-1`.
+2. Mark this logical task as **draining**:
+
+   * The leader updates the routing rules in two phases:
+
+     1. **Phase 1 (drain):**
+
+        * Upstream tasks still route existing keys using old `T_s`, so no new keys start using task k.
+        * Or, simpler: upstream tasks start routing using `T_s-1` directly (so new tuples will go elsewhere), but the draining task stays alive long enough to process whatever is already in its input queue.
+     2. The draining task finishes processing whatever it has and forwards outputs normally.
+3. When the leader decides the backlog is “small enough” or the draining task reports no pending work, it:
+
+   * Stops the draining task process.
+   * Finalizes `T_s ← T_s-1`, and routing table is now stable.
+
+Because no failures are injected during autoscaling runs, and we don’t need exactly-once, it’s OK if some tuples get routed twice during a scale-in/out window, but we must **not lose tuples**.
 
 ---
 
-## 🔹 Is the Partial Write “Lost”?
+## 3. What the leader is responsible for
 
-* **Not necessarily lost**, but **not guaranteed durable** from the client’s perspective.
-* The client saw a failure, so **you can’t rely** on the write having succeeded.
-* From Cassandra’s side, any node that successfully applied the write will retain it — but until you reissue or repair, other replicas may not have it.
+From the spec:
 
----
+> “The leader is responsible for all critical functionalities, including receiving commands, scheduling tasks, determining the hash partition functions, and handling failures of the workers. In short, any coordination activity is done by the leader.” 
 
-## 🔹 Consistency Implications
+Putting that into a concrete list:
 
-If you later do a **read at CL = ONE**, and it happens to hit node A, you’ll see the new value.
-If it hits B or C, you might see the old value.
-If you read at **QUORUM**, Cassandra may detect the mismatch and perform **read repair** — updating the stale replicas.
+1. **Cluster & membership management**
 
-So you can think of that partial write as **“pending reconciliation”** — existing, but not yet fully consistent.
+   * Talk to MP2 failure detector to know which worker VMs are alive.
+   * Maintain a list of worker nodes and their statuses.
 
----
+2. **Job configuration & topology**
 
-## 🔹 Summary Table
+   * Parse the RainStorm command line:
 
-| Step                                 | What Happens                | Client View               | Data State                    |
-| ------------------------------------ | --------------------------- | ------------------------- | ----------------------------- |
-| Write sent at CL=QUORUM              | Acknowledged by 1 node only | ❌ Failure                 | Data exists on that 1 node    |
-| Coordinator retries / hinted handoff | May propagate later         | (Client unaware)          | Other replicas updated later  |
-| Repair or quorum read                | Reconciles missing replicas | ✅ Consistent after repair | Data becomes fully consistent |
+     * `Nstages`, `Ntasks_per_stage`, `op*_exe`, `op*_args`, HyDFS paths, `exactly_once`, `autoscale_enabled`, `INPUT_RATE`, `LW`, `HW`. 
+   * Build the logical graph:
 
----
+     * Stages, operators, number of tasks per stage.
+   * Choose the hash partition function (e.g., `hash(key)` choice; but all tasks just use that function and `mod T_s`).
 
-### 🧠 TL;DR:
+3. **Task scheduling & placement**
 
-When a **write fails to meet quorum**, some replicas **may still have accepted it**, but Cassandra **cannot guarantee** it, so it reports failure.
-The written replica(s) will retain the data, and it can **eventually propagate** via hinted handoff or repair — but from the client’s perspective, the write is **not guaranteed committed**.
+   * Create logical tasks `(stage_id, task_index)`.
+   * Assign tasks to workers to balance load (as in §2a).
+   * Start tasks on workers:
 
----
+     * Send them operator binary, args, stage/task id, log file identity, and routing table.
 
-Would you like me to show an example timeline diagram of this write failure and eventual repair (showing what happens over time on each replica)?
+4. **Routing metadata & updates**
 
+   * Maintain the global mapping:
 
-Question: The coordinator is not the same as the primary replica.
+     * `task_location[stage][task] → worker`.
+   * Distribute a versioned routing table to all workers.
+   * Update and broadcast this mapping on:
 
-What are the pros and cons of this? What if I make the primary replica the coordinator and all clients contact that replica for any reads/writes? What are the pros and cons of that?
+     * Worker join/leave.
+     * Task failure/restart.
+     * Autoscaling (add/remove task).
 
-Answer: That’s a *really* insightful question — and it touches on why Cassandra’s architecture is the way it is.
-Let’s break this down clearly, in two parts:
+5. **Exactly-once coordination (at a coarse level)**
 
----
+   * Not per-tuple, but:
 
-## 🔹 1. Cassandra’s Actual Design: *Any Node Can Be Coordinator*
+     * Decide timeouts for when a task is “stuck” or unresponsive.
+     * Restart tasks as needed, ensuring they reuse their logical identity and log.
+   * Ensure the source stage is aware of which tuples have been acked by the first stage (via its own log and acks), and that restarts preserve that.
 
-In Apache Cassandra, **any node can act as the coordinator** for any request — it doesn’t have to be the “primary replica” for the partition key.
+6. **Autoscaling (when enabled)**
 
-Let’s look at **why this design exists**, and what it gives you.
+   * Run the ResourceManager module:
 
-### ✅ Pros (of “any node can coordinate”)
+     * Collect per-task throughput stats.
+     * Compute per-stage input rates and `avg_rate`.
+     * Decide when to scale up/down each non-aggregate stage.
+   * Create/destroy tasks accordingly and update routing.
 
-1. **High availability & fault tolerance**
+7. **Global logging & monitoring**
 
-   * If one node goes down (even the “primary” one), clients can still connect to any other node.
-   * No single point of failure in the routing layer.
-   * Great for distributed, multi-datacenter setups — coordinators exist everywhere.
+   * Log (via MP1) events like:
 
-2. **Load balancing & scalability**
-
-   * Clients can spread requests across all nodes (via driver load balancing).
-   * This means the request routing workload (and not just data ownership) is evenly distributed.
-   * Every node does a bit of everything, so adding nodes increases *both storage and throughput linearly.*
-
-3. **Simplicity of client logic**
-
-   * Clients don’t need to know which node owns which key.
-   * They just connect to any node, and Cassandra routes internally.
-
-4. **Local coordination in multi-DC setups**
-
-   * A coordinator in one data center can handle local replicas and replicate asynchronously to other data centers — minimizing cross-DC latency.
+     * Start/end of the entire run.
+     * Start/end of each task.
+     * Task restarts after failure.
+     * Autoscale-triggered start/stop of tasks. 
+   * These logs are for observability, distinct from the per-task exactly-once logs in HyDFS.
 
 ---
 
-### ⚠️ Cons (of “any node can coordinate”)
+If you’d like, next step we can sketch a concrete message format between leader ↔ workers and between tasks (what’s inside an inter-stage message, what an ACK looks like, etc.), and maybe a small sequence diagram for “task restart” and for “scale-out of a stage”.
 
-1. **Extra network hops**
+Question: What if my input tuple results in 5 output tuples. E.g. performing split on a sentence
+Answer: Totally fine case — the ID scheme still works, you just treat each output as its own tuple.
 
-   * If the coordinator isn’t a replica, it has to forward the request to other nodes.
-   * Adds a bit of latency (usually a few ms), though Cassandra’s internal networking is highly optimized to minimize this.
+### How IDs work when 1 input → many outputs
 
-2. **Coordinator overhead**
+Recall the ID I suggested:
 
-   * Every coordinator needs to maintain routing metadata (token ring map) and handle replication logic.
-   * This adds some CPU/network overhead on all nodes.
+> `tuple_id = (stage_id, task_id, local_seq_no)`
 
-3. **Slight complexity in monitoring**
+The key detail is: **`local_seq_no` is per-output**, not per-input.
 
-   * Since any node can coordinate, tracking per-node load isn’t as simple as in a master-slave system — you need cluster-wide metrics.
+So if one input tuple (say, a sentence) produces 5 output tuples (words), you do something like:
 
----
+* Input tuple:
 
-## 🔹 2. Your Hypothetical: “Make the Primary Replica the Coordinator”
+  * `in_id = (stage=1, task=3, local_seq_no=100)`  ← this is the sentence
+* While processing it, you emit 5 outputs:
 
-Let’s imagine we change Cassandra so that the **primary replica for each key** is *always* the coordinator — and all clients contact that node for reads/writes of that key.
+  * `out_id_1 = (1, 3, 101)`
+  * `out_id_2 = (1, 3, 102)`
+  * `out_id_3 = (1, 3, 103)`
+  * `out_id_4 = (1, 3, 104)`
+  * `out_id_5 = (1, 3, 105)`
+* `local_seq_no` just keeps incrementing every time this task emits *any* output tuple, regardless of which input it came from.
 
----
+### What gets logged
 
-### ✅ Pros of This Approach
+For that input sentence:
 
-1. **Potentially fewer hops**
+1. When you finish processing it:
 
-   * The coordinator and the primary replica are the same, so writes might be one less network hop (client → primary → other replicas).
+   * `IN_PROCESSED <in_id> <sender_task_id>`
 
-2. **Simpler consistency handling**
+2. For each of the 5 outputs, as you send them:
 
-   * You could centralize logic for that partition’s consistency (all coordination happens on its primary node).
+   * `OUT_SENT <out_id_1> <next_stage> <dest_task_1> <in_id>`
+   * `OUT_SENT <out_id_2> <next_stage> <dest_task_2> <in_id>`
+   * ...
+   * `OUT_SENT <out_id_5> <next_stage> <dest_task_5> <in_id>`
 
-3. **Potentially better cache locality**
+3. As downstream tasks ACK each of those:
 
-   * The coordinator knows the local data immediately — for reads especially.
+   * `OUT_ACKED <out_id_1> <next_stage> <dest_task_1>`
+   * …
+   * `OUT_ACKED <out_id_5> <next_stage> <dest_task_5>`
 
----
+That `<in_id>` backpointer in `OUT_SENT` is exactly so you can, if you want, reconstruct “these 5 outputs came from this input”, but the ID for each output is still unique and independent.
 
-### ⚠️ Cons (and why Cassandra *doesn’t* do this)
+### What happens on restart
 
-1. **Scalability bottlenecks**
+When the task is restarted and replays its log:
 
-   * The primary replica becomes a **hotspot** for all reads/writes of that key.
-   * For “popular” partitions, this node gets overloaded while others stay underutilized.
-   * Cassandra’s strength is even load distribution — this breaks that.
+* It rebuilds:
 
-2. **Reduced fault tolerance**
+  * `processed_inputs = { in_id }`
+  * `acked_outputs = { out_id_i that have OUT_ACKED }`
+  * optionally `out_to_dest[out_id]` from `OUT_SENT`.
 
-   * If that primary replica goes down, **no one can coordinate requests for that key** until it recovers or leadership transfers.
-   * You’d need some leader-election or redirection logic, which adds complexity.
+So if the same input sentence arrives again (because the previous stage is resending):
 
-3. **More complex client behavior**
+* It sees `in_id ∈ processed_inputs` → **does not re-run split**.
+* It looks up which outputs were sent for that input (via the log) and:
 
-   * Clients must know which node is the “primary” for each key, and reroute if it’s down.
-   * Cassandra’s design hides that complexity — clients can talk to *any* node.
+  * re-sends any `OUT_SENT` that are **not** in `acked_outputs`,
+  * or just re-sends all 5 and lets downstream dedup by `tuple_id`.
 
-4. **Slower multi-datacenter performance**
-
-   * A primary replica in DC1 might have to coordinate replicas in DC2 for cross-region writes, increasing latency.
-
-5. **Coordinator hot spots = uneven cluster utilization**
-
-   * Some coordinators get overloaded, others sit idle — total throughput drops.
-
----
-
-## 🔹 3. Summary: Trade-off Table
-
-| Design                                          | Pros                                                                                                  | Cons                                                                                               |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Any node can coordinate (Cassandra default)** | ✅ No single point of failure<br>✅ Linear scalability<br>✅ Simple client logic<br>✅ Great for multi-DC | ⚠️ Extra network hop<br>⚠️ Slight overhead on all nodes                                            |
-| **Primary replica coordinates (your proposal)** | ✅ Slightly fewer hops<br>✅ Simpler for single key consistency<br>✅ Better locality for that key       | ❌ Hotspots on primaries<br>❌ Less fault-tolerant<br>❌ Harder client routing<br>❌ Poor load balance |
+Downstream tasks do dedup exactly the same way: if they’ve already logged `IN_PROCESSED` for a given `out_id`, they drop it but still ACK it.
 
 ---
 
-### 💡 TL;DR
+So short answer: for a split operator, you:
 
-Cassandra’s **“any node can coordinate”** model trades a *tiny bit of latency* for **massive scalability, simplicity, and fault tolerance**.
-Making the **primary replica** the coordinator might be slightly faster per request, but it would **reintroduce leader-based bottlenecks** — exactly what Cassandra’s decentralized architecture was designed to avoid.
+* assign **five distinct `tuple_id`s** (same stage/task, different `local_seq_no`);
+* log five `OUT_SENT`/`OUT_ACKED` entries plus one `IN_PROCESSED` for the input;
+* on restart, you use the log to know exactly which outputs you owe to downstream, independent of how many there were.
 
----
+Question: When the leader restarts a failed task (with the exact same logical identity — same stage_id and task_id), the new process:
 
-Would you like me to draw a small diagram comparing the two setups (showing client → coordinator → replicas for both approaches)? It’s a great way to visualize the trade-offs.
+Replays the log file from HyDFS:
 
+Build an in-memory set processed_inputs = {in_tuple_id} from IN_PROCESSED.
 
-Question: When multiple clients contact the same nodes for a write on the same file/key, how does cassandra maintain consistency? Lets say at a node A, order of incoming write was a,b while at node B, order of incoming write was b,a. How does cassandra reconcile this difference?
-Answer: That’s a **fantastic** and very subtle question — you’re now touching the *heart* of how Cassandra (and similar Dynamo-style systems) maintain **eventual consistency** across replicas that may observe conflicting update orders.
+Build an in-memory set acked_outputs = {out_tuple_id} from OUT_ACKED.
 
-Let’s unpack this carefully, step by step.
+Optionally a map out_to_dest = {out_tuple_id -> (dest_stage, dest_task)} from OUT_SENT.
 
----
+For aggregators, rebuild per-key state from AGG_UPDATE records (if you care about restart; not strictly needed per spec but nice).
 
-## 🔹 1. The Fundamental Challenge
+What does this achieve?
 
-You’ve perfectly described the **concurrent write problem** in an eventually consistent system:
+I was thinking that each node just logs what it received as input, what it sent as output and whether it got an ack for the output that it sent. If let's say a task failed before it could send and log its output, then when the task comes up again, it could read this log file, see that for a particular key, there is an input but no output and ack and hence replay that key. Same for ack, if there isn't an ack against a particular key, it just sends that key to the next node again
 
-* **Two clients** perform writes `a` and `b` to the **same key** around the same time.
-* **Different replicas** see these writes in **different orders** (e.g., node A sees `a→b`, node B sees `b→a`).
-* Since there is **no global clock or total order** across replicas, Cassandra needs a rule to eventually make them **converge** to a single consistent value.
+Answer: Good question — you’re basically at the heart of “what *exactly* does the log buy us beyond just ‘inputs/outputs/acks’?”
 
-So — how do we resolve this?
+Short version: what I described and what you’re describing are the **same idea**, but you want to do it **per-tuple (with a unique ID)**, not per-key, and you need to be careful about *when* you log vs send. That’s what turns your intuition into a real exactly-once guarantee.
 
----
-
-## 🔹 2. Cassandra’s Approach: Timestamps + Last-Write-Wins (LWW)
-
-Cassandra uses a **timestamp-based conflict resolution** mechanism.
-
-Each write has:
-
-* A **timestamp** (assigned by the coordinator, or by the client).
-* A **value** (the payload being written).
-* A **replica version vector** (internally tracked per partition).
-
-When multiple writes conflict, Cassandra resolves them using the **Last-Write-Wins (LWW)** rule:
-
-> The write with the **latest timestamp** takes precedence.
-> If timestamps are equal, a **tie-breaker** (usually the value’s byte order) determines the winner.
-
-### Example
-
-| Write | Replica A sees | Replica B sees | Timestamp              | Winner                |
-| ----- | -------------- | -------------- | ---------------------- | --------------------- |
-| `a`   | Arrives first  | Arrives second | `t1`                   | —                     |
-| `b`   | Arrives second | Arrives first  | `t2` (where `t2 > t1`) | ✅ `b` wins everywhere |
-
-Even though the *arrival order* differs (`a→b` vs `b→a`), once all replicas exchange their updates, they both converge to the same final state — the one with the highest timestamp.
-
-That’s **eventual consistency** in action.
+Let me unpack it.
 
 ---
 
-## 🔹 3. How Cassandra Ensures Convergence
+## 1. What replaying the log actually achieves
 
-### (a) **Coordinator timestamps**
+The spec says each stage must track:
 
-Each write’s **coordinator** assigns a microsecond-resolution timestamp.
-Since coordinators can be on different machines, this depends on **clock synchronization** (typically via NTP). Minor skew (a few ms) is tolerated but can cause temporary anomalies.
+* which tuples it has processed, and
+* which tuples have been processed by the next stage,
 
-### (b) **Hinted handoff + repair**
+and that this tracking must be persisted in an append-only HyDFS log and replayed on restart. 
 
-If replicas miss some writes (e.g., were down):
+Replaying that log at restart gives the task two critical pieces of state:
 
-* Hints are replayed later.
-* During **read repair** or **anti-entropy repair**, replicas compare timestamps and apply the LWW rule to reconcile.
+1. **A “seen/processed” set for inputs**
 
-Eventually, all replicas will store the latest write according to timestamp order.
+   * From `IN_PROCESSED` entries (or equivalently, “I’ve processed tuple X and sent outputs”), you know:
 
----
+     * *which input tuples you already ran the user function on*.
+   * So when upstream resends (because it didn’t get an ACK in time), you can:
 
-## 🔹 4. What About Concurrent Writes With the *Same* Timestamp?
+     * **detect duplicates** and **not re-run the user op**, but still ACK them.
 
-Very rare — but possible if:
+2. **A “which outputs still need to be delivered” set**
 
-* Two coordinators assign the **same timestamp** (e.g., same microsecond granularity).
-* Or a single coordinator assigns two writes too close together.
+   * From `OUT_SENT` minus `OUT_ACKED`, you know:
 
-Then Cassandra breaks ties deterministically (e.g., lexicographic order of value or node ID), so all replicas converge to the same winner.
+     * *which outputs you owe to the next stage but haven’t seen an ACK for yet*.
+   * After restart, you can **re-send exactly those outputs**, with the **same tuple IDs**, until downstream ACKs them.
 
----
+Together, that gives you:
 
-## 🔹 5. What If You Need More Semantics Than “Last Write Wins”?
+* **At-most-once processing per stage**: you never run the user code twice for the same input tuple, because you see `IN_PROCESSED` in the log.
+* **At-least-once delivery to the next stage**: every output you *logged* as sent will be re-sent until you observe `OUT_ACKED`.
 
-LWW is **simple but lossy** — it can **discard concurrent updates** (e.g., if both clients wrote different fields of a JSON).
+Plus, the duplicate filtering the spec requires on the *receiver* side (based on unique tuple IDs) prevents double-processing in downstream stages. 
 
-That’s why:
+So those in-memory sets after replay are just the runtime representation of:
 
-* **Lightweight Transactions (LWT)** use Paxos to enforce linearizable ordering for critical writes.
-* Or applications can use **CRDTs (Conflict-Free Replicated Data Types)**, which merge updates in an *operation-aware* way instead of overwriting.
-
-But for regular Cassandra tables, **LWW** is the default — trading off some precision for high availability and write throughput.
-
----
-
-## 🔹 6. Recap with Your Example
-
-| Replica | Arrival Order | Internal State            | Final After Repair |
-| ------- | ------------- | ------------------------- | ------------------ |
-| A       | `a` then `b`  | `b` (since `t(b) > t(a)`) | `b`                |
-| B       | `b` then `a`  | `b` (since `t(b) > t(a)`) | `b`                |
-
-Even though **A and B saw different arrival orders**, both replicas **converge** to the same state (`b`) because timestamps determine the global winner, *not arrival order.*
+* “What inputs are already done?”
+* “What outputs still need to be pushed to the next stage?”
 
 ---
 
-## 🔹 7. Key Takeaways
+## 2. How that relates to your idea
 
-| Concept                               | Meaning                                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------ |
-| **Arrival order ≠ write order**       | Writes can arrive in any order at replicas.                                    |
-| **Timestamps decide precedence**      | Latest timestamp wins (LWW).                                                   |
-| **Reconciliation during repair**      | Out-of-sync replicas eventually reconcile based on timestamps.                 |
-| **Not causal**                        | Cassandra’s default model is *eventually consistent*, not causally consistent. |
-| **Can upgrade to strong consistency** | Use `QUORUM` + `QUORUM` reads/writes or LWT if you need stronger guarantees.   |
+You said:
 
----
+> each node just logs what it received as input, what it sent as output and whether it got an ack for the output that it sent. If let's say a task failed before it could send and log its output, then when the task comes up again, it could read this log file, see that for a particular key, there is an input but no output and ack and hence replay that key. Same for ack, if there isn't an ack against a particular key, it just sends that key to the next node again
 
-### 🧠 TL;DR
+This is basically correct **if we fix two things**:
 
-When replicas receive conflicting writes in different orders:
+1. Use **tuple IDs**, not “key”, as the unit you track.
+2. Be strict about **log-before-send** ordering.
 
-* Cassandra attaches timestamps to each write.
-* On reconciliation (write propagation, read repair, or anti-entropy), the **latest-timestamped value wins**.
-* This ensures **deterministic convergence** (eventual consistency), even though **intermediate orders may differ**.
+### 2.1 Per-tuple vs per-key
 
----
+The MP’s “key” is the partitioning/grouping key (e.g., `file:linenumber` or `line`), and the same key can appear many times. 
 
-Would you like me to show how you could adapt this **timestamp-based reconciliation** or **CRDT-style merge** mechanism for your **HyDFS append model**? (That’s directly relevant to how you’d merge concurrent appends correctly.)
+Exactly-once requirement is:
 
+> “each input tuple is processed exactly once by each stage.” 
 
-Question: So I only want to store a list of chunk ids. Now I want to figure out what the chunking strategy should be. Should every append write to a new chunk? What if I have fixed size chunks of lets say 64MB and I dont write to a new chunk before a previous one is full. In that case dirty writes could be possible when 2 processes concurrently write to the same chunk. To prevent this, what if every append writes to a new chunk and then I later order those chunks. What would be the disadvantages to that? Would this lead to excessive fragmentation? Also if I have a large append of say 100MB, how should chunking be performed?
-Answer: Great questions—this is exactly the place where your on-disk layout meets your consistency model. Here’s a pragmatic way to think about it, with concrete trade-offs and a recommended hybrid.
+So you want:
 
----
+* `log: (input_tuple_id, output_tuple_ids, acks)`
 
-## Option A — “New chunk for every append” (immutable micro-chunks)
+not:
 
-**How it works:** Every append creates its own chunk. Reads concatenate chunks in a deterministic order (your comparator). No two writers ever touch the same chunk → no dirty writes.
+* `log: (key, ... )`
 
-**Pros**
+Because if you log per key, and the same key appears in 100 tuples, then:
 
-* Zero intra-chunk contention; simple write path.
-* Perfectly matches “append as an operation” and later **merge** to converge replicas. 
-* Failure isolation: a failed append affects only its chunk.
+* crashing halfway and “replaying by key” will either:
 
-**Cons**
+  * re-run only once and silently lose some tuples, or
+  * re-run and over-apply your computation to some tuples.
 
-* **Fragmentation/metadata overhead:** many small chunks → bigger manifests, more per-chunk metadata, more network round trips, and more seeks on read.
-* **Rebalancing overhead:** more objects to move when nodes fail/join (though also more parallelism).
-* **Throughput cliff for tiny appends:** 1 KB appends cost almost the same as multi-MB appends.
+So your idea is right if we reinterpret “for a particular key” as “for a particular **tuple_id**”.
 
-**Mitigations**
+### 2.2 Ordering: log → send → ack
 
-* Enforce a **minimum chunk size target** via buffering/coalescing at the coordinator (e.g., aggregate small appends into ~1–8 MB before sealing a chunk), while still recording *logical* appends separately for ordering/semantics.
-* Periodic **compaction/segment merge** (during your required `merge`) to pack tiny chunks into larger segments so replicas become byte-identical. 
+To actually get exactly-once, you need this *ordering*:
 
----
+1. **Receive input tuple**.
+2. Run user function → compute outputs in memory.
+3. **Append to log**:
 
-## Option B — “Fixed 64 MB chunks” (writers share a chunk until full)
+   * Mark this input as processed, and
+   * Record all outputs you are about to send (`OUT_SENT`).
+4. Flush/commit the log (or batch).
+5. **Send outputs** to next stage.
+6. As you get ACKs, append `OUT_ACKED` for each output to the log.
 
-**How it works:** The file is a sequence of fixed-size chunks (e.g., 64 MB). Writers append into the current tail chunk until full, then roll to the next.
+Why this matters:
 
-**Pros**
+* If you **ever send an output that you haven’t logged**, you can get into this bad case:
 
-* Fewer, larger objects → efficient reads, lower metadata.
-* Naturally good for sequential prefetch & readahead.
+  * Task sends output O to next stage.
+  * Task crashes **before** logging that it sent O.
+  * Next stage processes O.
+  * After restart, you replay log and see no record of O.
+  * You reprocess the input and generate a *new* output O’ with a different tuple ID.
+  * Next stage sees O and O’ as two distinct tuples and processes both → **not exactly-once**.
 
-**Cons**
+By insisting on “log-before-send”, you guarantee:
 
-* **Write coordination needed:** concurrent writers can collide within a chunk (dirty writes). You’d need a per-chunk **reservation/lease** or a single-writer protocol, which reintroduces coordination hot spots and failure paths you were trying to avoid.
-* **Failure complexity:** a coordinator crash mid-reservation can create gaps/overlaps unless you log/redo carefully.
+* *Every* output that might have been seen by the next stage has a durable `OUT_SENT` entry.
+* After restart, you always re-send **the same tuple IDs** for those outputs, so downstream can dedup using its own “seen input tuples” log. 
 
-If you go this route, you’re essentially designing per-file log segments with a **sequencer**—totally doable, but more complexity and potential hotspots.
+Now, your logic:
 
----
+> if there is an input but no output and ack → replay that input
+> if there is an output but no ack → resend that output
 
-## Recommended Hybrid — **Immutable segments** + **append-ops inside**
+is exactly what the replayed sets implement, just with more explicit names:
 
-This combines the best of both:
-
-* Treat a **segment** as an immutable container target size (e.g., **64 MB**).
-* Each *append* is still an **independent op/chunk** (no shared mutation), but the writer **packs** multiple append-chunks into the *current open segment* object and **seals** the segment when it reaches the target size or after a timeout.
-* Segments are immutable once sealed; multiple segments form the file.
-
-**Why this works**
-
-* **No dirty writes:** two writers never edit the same bytes; they only add new append-chunks. Packing is done by the node that owns the open segment (or by each writer creating its own private small segment if you want fully leaderless).
-* **Low fragmentation:** you get near-64 MB physical objects most of the time.
-* **Simple rebalancing:** move whole segments.
-* **Fits the assignment’s merge:** your `merge` can (a) reconcile logical append order, then (b) optionally repack into canonical segments so replicas are identical. 
-
-**Two easy variants**
-
-1. **Leaderless packing:** each writer writes its own “micro-segment” (say 8 MB–32 MB), and background merge compacts them into 64 MB canonical segments. Simpler, fully decentralized; compaction does the heavy lifting.
-2. **Lightweight per-file segment owner:** first replica (by ring) maintains a short lease to gather appends and flush 64 MB segments. If the owner fails, others take over. More efficient packing on the write path; slightly more coordination.
+* “input but no output+ack” ≈ input tuple **not marked processed** in log → re-run user code.
+* “output but no ack” ≈ output ID ∈ `OUT_SENT` but ∉ `OUT_ACKED` → resend same output tuple.
 
 ---
 
-## What about a 100 MB append?
+## 3. So what *should* the task log?
 
-* **Split it** into **N subchunks** of size ≈ your **target subchunk** (e.g., 8–16 MB).
-* Create a **single logical append op** that references the ordered list of new subchunks (or a batch id + first/last subchunk ids).
-* Replicate all subchunks, then commit **one manifest entry** that atomically references them (2-phase: stage data → commit metadata).
-* Segments: you’ll likely fill one full 64 MB segment and a part of the next; seal the first, continue writing the remainder into the second, and seal it if it reaches 64 MB.
+Combining your idea and the spec’s wording:
 
-This keeps your per-append semantics intact (it’s “one append” in the manifest) while physically using multiple subchunks/segments for throughput.
+> “each stage must track which tuples it has processed and which tuples have been processed by the next stage… each task maintains this tracking in its own append-only log file in HyDFS… A restarted task can replay its log file to figure out which input tuples it has processed (and ack’ed), and which output tuples have been ack’ed by the next stage.” 
+
+A clean design is:
+
+For each **tuple_id**:
+
+1. **Input processed record** (your “input log”):
+
+   * `IN_PROCESSED <in_tuple_id> <sender_stage, sender_task>`
+2. **Outputs sent** (your “output log”):
+
+   * `OUT_SENT <out_tuple_id> <in_tuple_id> <dest_stage> <dest_task>`
+3. **Outputs acked** (your “ack log”):
+
+   * `OUT_ACKED <out_tuple_id>`
+
+Then:
+
+* On restart:
+
+  * Build:
+
+    * `processed_inputs = {in_tuple_id}` from `IN_PROCESSED`
+    * `acked_outputs = {out_tuple_id}` from `OUT_ACKED`
+  * When a new input arrives:
+
+    * if `in_tuple_id ∈ processed_inputs` → treat as duplicate, don’t re-run op, but ACK upstream.
+    * else:
+
+      * run op, log IN_PROCESSED + OUT_SENT, send outputs.
+  * Periodically:
+
+    * for any `out_tuple_id` in `OUT_SENT` but not in `OUT_ACKED`, resend with the **same tuple_id**.
+
+That is basically your approach plus:
+
+* per-tuple IDs instead of per-key, and
+* the log-before-send ordering to avoid phantom outputs.
 
 ---
 
-## Concrete knobs (sane defaults)
+## 4. Mental model summary
 
-* **Target segment size:** 64 MB (what you proposed).
-* **Target subchunk size:** 8–16 MB (good for network/memory).
-* **Min coalesced chunk:** buffer small appends until ≥1 MB or **max flush latency** (e.g., 50–200 ms) to avoid tiny-chunk explosion.
-* **Compaction / merge:** during your required `merge`, (1) reconcile logical order, (2) repack micro-segments into canonical 64 MB segments so **all replicas are byte-identical** (this also makes your demo’s `getfromreplica` equality checks trivial). 
+You can think of the per-task HyDFS log as a **mini transactional journal**:
+
+* “Here is every input I have *committed* to having processed.”
+* “Here is every output I have *committed* to having produced.”
+* “Here are the outputs I know the next stage has *committed* to having processed.”
+
+Replaying that journal after a crash puts the task into a consistent state where it can:
+
+* **avoid re-running user code** for tuples it has already processed, and
+* **finish delivering exactly the outputs it previously committed to**, no more, no less.
+
+Your “input/output/ack” idea is exactly that, as long as you:
+
+* track by **tuple ID**, and
+* be strict about writing the journal before you send anything on the wire.
+
+Question: Can you explain what the difference between key and tuple_id is? What is the tuple_id and key used for? What would be used to identify duplicates, key or tuple_id?
+Answer: Great question, because it’s easy to blur these two in your head.
+
+### 1. What is the **key**?
+
+Think of **key** as *application-level semantics*:
+
+* It comes from your data / operator:
+
+  * For word count: key = `"word"`.
+  * For per-user stats: key = `user_id`.
+* It’s used for:
+
+  1. **Partitioning / routing** between stages:
+
+     * `dest_task_index = hash(key) mod num_tasks_in_next_stage`
+  2. **Grouping / aggregation**:
+
+     * An `AggregateByKey` operator stores state per key (e.g., `count[key] += 1`).
+
+Important:
+The **same key** can (and will) appear in *many* different tuples. Those are **not duplicates**—they’re just different events with the same key.
 
 ---
 
-## Summary of disadvantages & how we mitigate them
+### 2. What is the **tuple_id**?
 
-* **“Chunk per append” alone** → metadata bloat & small-I/O inefficiency.
-  **Mitigate** with coalescing + compaction into 64 MB immutable segments.
-* **“Fixed 64 MB shared chunk”** → needs intra-chunk coordination, risk of dirty writes/failure complexity.
-  **Avoid** by never mutating an existing byte; only **append new immutable data** and **seal** containers.
-* **Large appends** → split into subchunks, commit as one logical op; pack into segments.
+The **tuple_id** is a *framework-level unique identifier* for each *individual* tuple instance in the pipeline.
 
+* You can define it as something like:
 
-If you want, I can sketch the tiny data structures for **segment headers** and the **append manifest entry** (including a “batch of subchunks” form) so you can implement this cleanly.
+  * `tuple_id = (stage_id, task_id, local_seq_no)`
+* Every time a task emits a new tuple, it generates a *new* `tuple_id`.
+* `tuple_id` is used for:
 
+  1. **Logging**: what inputs were processed, what outputs were sent, what was ACKed.
+  2. **Duplicate detection** after failures:
+
+     * “Have I already processed this exact tuple before?”
+  3. **Resend logic**:
+
+     * After restart, you can resend the *same* `tuple_id` so downstream knows it’s a replay, not a new event.
+
+So: key is about *what* the data means; tuple_id is about *which specific instance* this message is.
+
+---
+
+### 3. What is used to identify duplicates: **key or tuple_id?**
+
+**Always `tuple_id`, never `key`.**
+
+Why **not** key?
+
+* Suppose the stream has two real events:
+
+  * (`key="hello"`, value=1)  at time t1
+  * (`key="hello"`, value=1)  at time t2
+* These are **two different tuples** with the same key.
+* Using key to detect duplicates would wrongly treat the second one as a duplicate and drop it → incorrect.
+
+Why `tuple_id` works:
+
+* The two tuples get different IDs, e.g.:
+
+  * t1 → `tuple_id = (stage=0, task=0, seq=10)`
+  * t2 → `tuple_id = (stage=0, task=0, seq=11)`
+* If a failure causes t1 to be resent, it comes again with the *same* ID `(0,0,10)`:
+
+  * The downstream task has logged “I already processed tuple (0,0,10)”, so it knows this is a **duplicate** and can:
+
+    * skip re-running user code, but
+    * still send an ACK.
+* It will still process `(0,0,11)` normally, because that’s a *different* tuple_id.
+
+So in summary:
+
+* **Key**
+
+  * Used for: routing (hash partition), grouping, aggregation.
+  * Not unique; same key can appear many times.
+* **tuple_id**
+
+  * Used for: logging, failure recovery, duplicate detection, and resend correctness.
+  * Unique per tuple instance.
+
+When you think “exactly-once / dedup”, your mental hook should always be: **tuple_id**, not key.
+
+Question: You mention that we should only log the tuple id's for the inputs and outputs and not the actual data that they contain. In such a case where lets say a task received a tuple, processed it and then sent it out but never received an ack for it, does it recalculate the data it needs to send? What if the task crashed after receiving the tuple but before sending it out? Why not just log the processing output so that next time when the task comes up it can read the output and just send it without having to recompute it again
+Answer: Nice catch — you’re poking exactly at the subtle part I hand-waved a bit before. Let’s straighten this out.
+
+I’ll answer three things:
+
+1. What happens in the two crash scenarios you described.
+2. Whether the task recomputes or reuses stored output.
+3. Why you might *not* want to log full outputs, and what a reasonable design for MP4 looks like.
+
+---
+
+## 1. Two crash scenarios
+
+Let’s use a concrete tuple:
+
+* Input tuple: `(tuple_id = X, key = k, value = v)`
+
+### Case A: task crashes after **receiving** the input but **before logging or sending** anything
+
+Timeline:
+
+1. Task receives tuple X.
+2. (Crashes) — *no* log entry yet.
+
+Effects:
+
+* There is **no record** of X in this task’s HyDFS log.
+* The previous stage never got an ACK, so it will eventually **re-send X**.
+
+On restart:
+
+* Task replays its log, doesn’t see X, so it treats X as **new** and processes it normally.
+* This is fine: X was never “committed” anywhere.
+
+No conflict here, regardless of whether you log outputs or not, because the tuple never made it into the log or out on the wire.
+
+---
+
+### Case B: task received tuple X, processed it, sent output(s), but crashed before getting an ACK back from the next stage
+
+Here’s where the design choice matters.
+
+Say the task:
+
+1. Receives X.
+2. Runs the operator to produce output Y.
+3. Logs something.
+4. Sends Y to the next stage.
+5. Crashes before seeing an ACK.
+
+Now:
+
+* The previous stage didn’t get an ACK for X → it will **re-send X**.
+* The next stage might or might not have seen Y (maybe it processed Y, maybe Y was in flight).
+
+On restart, you replay the log. Two possibilities depending on what you logged.
+
+---
+
+## 2. Two main designs: *log only IDs* vs *log full outputs*
+
+### Design 1: log *only IDs* (what I initially described)
+
+You log:
+
+* `IN_PROCESSED X`
+* maybe `OUT_SENT Y` and `OUT_ACKED Y`, but **without** storing the actual data of Y.
+
+After restart:
+
+* You rebuild sets:
+
+  * `processed_inputs = {X,…}`
+  * `unacked_outputs = {Y,…}` (those in OUT_SENT but not in OUT_ACKED)
+* Upstream re-sends X (because it never got an ACK).
+* You see X ∈ `processed_inputs` and know: “I have already processed this input at least once.”
+
+Now you have a choice:
+
+* **Option 1 (recompute):**
+  You *do* run the user function again on X to regenerate Y and re-send it.
+
+  * The logic is:
+
+    * “I know X is an already-seen input tuple, but I also know I have an unacked output Y for it, so I need to send Y again. I don’t have Y stored, so I recompute it.”
+  * This is totally acceptable as long as:
+
+    * The operator is **deterministic and side-effect-free**.
+    * You reuse the same `out_tuple_id` for Y (or you let downstream dedup using its own tuple IDs if it attaches them).
+
+* **Option 2 (don’t recompute):**
+  You’d like to just resend Y without re-running the operator — but you *can’t* because you don’t know Y’s content; you only know its ID.
+
+So: if you **only log IDs**, then yes, in the “processed but unacked” case you end up **recomputing** the output on restart.
+
+That’s not wrong; it just means:
+
+* Exactly-once is about **observable effects** (what tuples each stage considers successfully processed), not about “the user function literally ran once and only once”.
+
+The log gives you enough to avoid *double-counting* or *double-emitting* logically; it doesn’t prevent the function from being executed more than once in a crash scenario.
+
+---
+
+### Design 2: log the *full output tuples* (what you’re suggesting)
+
+Instead of just logging IDs, you log:
+
+* For inputs:
+
+  * `IN_PROCESSED X`
+* For outputs:
+
+  * `OUT_SENT <out_tuple_id> <dest_stage> <dest_task> <payload_of_Y>`
+* For ACKs:
+
+  * `OUT_ACKED <out_tuple_id>`
+
+On restart:
+
+* You rebuild:
+
+  * `processed_inputs`
+  * `unacked_outputs`, but this time you also have the **full data** for each unacked output.
+
+Now, when upstream re-sends X:
+
+* You see that X ∈ `processed_inputs` and:
+
+  * You **don’t re-run the user operator**.
+  * You pull Y and its payload directly from your log (from `OUT_SENT`) and re-send it to the next stage.
+* For outputs that were already ACKed, you send nothing.
+* For outputs that were logged but not ACKed, you resend them as-is.
+
+This has two nice properties:
+
+1. You truly don’t re-execute user code for inputs that were “committed” (logged).
+2. You can exactly reconstruct and re-send outputs without recomputation.
+
+The **cost** is:
+
+* Logs are now much bigger (they contain full tuple payloads).
+* More HyDFS I/O per tuple (write the payload) → more latency / lower throughput.
+* Potentially more complex log-compaction logic if you want to keep logs from growing forever.
+
+But conceptually, what you’re proposing is perfectly valid and actually **simpler to reason about**.
+
+---
+
+## 3. So which is “better” here?
+
+For this MP, both designs are defensible; the trade-off is:
+
+* **Log IDs only + recompute if needed**
+
+  * Pros:
+
+    * Smaller logs, less I/O.
+    * Simpler log format.
+  * Cons:
+
+    * You may re-run user operators multiple times for the same input after failures (though downstream dedup ensures outputs are still exactly-once).
+    * You must be careful that recomputation is deterministic, or accept that bit-level equality of outputs isn’t required, only logical equality.
+
+* **Log full outputs (your idea)**
+
+  * Pros:
+
+    * Very clean failure story: if it’s in the log, you never need to recompute it.
+    * “Exactly-once processing” feels more literal — the user code doesn’t re-run for committed inputs.
+  * Cons:
+
+    * Bigger logs, more HyDFS traffic.
+    * Slightly more work to serialize/deserialize tuples to the log.
+
+Given that:
+
+* It’s a teaching project.
+* HyDFS overhead is acceptable.
+* You want a straightforward story for recovery.
+
+Your approach (“log the processing output so next time when the task comes up it can read the output and just send it without having to recompute it”) is totally reasonable and probably the *cleanest* design for your implementation.
+
+You’d still use:
+
+* **tuple_id** for:
+
+  * identifying which inputs and outputs the log is talking about,
+  * deduplicating replays in downstream tasks.
+* **key** for:
+
+  * partitioning between tasks,
+  * aggregation semantics.
+
+And to your direct questions:
+
+> If let's say a task received a tuple, processed it and then sent it out but never received an ack for it, does it recalculate the data it needs to send?
+
+* **If you only log IDs**: yes, you’d recompute on restart (or whenever the input is replayed).
+* **If you log full outputs**: no, you’d read the stored output from the log and re-send it.
+
+> What if the task crashed after receiving the tuple but before sending it out?
+
+* There will be no log entry marking the tuple as processed or output as sent → On restart, upstream resends the tuple, and you just process it as if for the first time.
+
+> Why not just log the processing output…?
+
+* You can — and it’s a perfectly valid design. The “why not” is mainly performance (log size and write rate), not correctness. For the MP, if you’re okay with the overhead, logging outputs is a great way to simplify your recovery logic.
+
+Question: when a task receives an input what should order of events be?
+
+Should it be input -> ack -> start processing
+
+or
+
+input -> start processing -> finish processing -> log o/p -> ack
+
+Also, should I log the input tuple value as well and not just log the tuple id? Because in the case where a task received a tuple and acks it and then starts processing it but fails in between, then when a new task comes up, although it will have the input tuple_id, it wont actually have the data it needs to operate on and the upstream task wont send the tuple again either because it already received an ack for it
+
+Answer: Good instincts here — you’ve sniffed out a real “gotcha” in the protocol.
+
+Let’s separate two things:
+
+* **Order of events** (receive, process, log, ack, send)
+* **What to log** (just IDs vs full tuples)
+
+---
+
+## 1. Which order is correct?
+
+You suggested two options:
+
+1. `input -> ack -> start processing`
+2. `input -> start processing -> finish processing -> log o/p -> ack`
+
+**Option 1 (ack first) is unsafe** for exactly the reason you described:
+
+> task received a tuple, acks it, then crashes before/while processing → upstream thinks it’s done and never resends, but the new task has no data
+
+So **do NOT ack first**.
+
+The safe constraints are:
+
+* **Never send an ACK upstream until you have a *durable* record that lets you finish the work even if you crash.**
+* **Never send outputs downstream that you couldn’t reconstruct after a crash.**
+
+That leads to a safe ordering like:
+
+```text
+receive input
+  ↓
+process input (run user operator)
+  ↓
+log: input + outputs (durably, in HyDFS)
+  ↓
+send outputs to next stage
+  ↓
+send ACK back to previous stage
+```
+
+Key points:
+
+* **Process before log** so you know what outputs you produced and can log them too.
+* **Log before sending outputs** so you can resend them on restart.
+* **Ack only after the log is flushed** so, if you’ve acked, you *must* have enough in your log to finish the job even if upstream never resends.
+
+You *can* tweak the exact positions of “send outputs” and “ack upstream” a bit, but the hard rules are:
+
+* `log` must happen **before** `ack upstream`.
+* `log` must happen **before** `send outputs`.
+
+---
+
+## 2. Should you log the input *value* or just the tuple_id?
+
+Now to your scenario:
+
+> task received a tuple and acks it and then starts processing it but fails in between… when a new task comes up… upstream task won’t send the tuple again either because it already received an ack…
+
+Yup — if you *ever* want to ack before you’ve fully finished processing and sending outputs, you must have **enough logged state to take over responsibility for that tuple yourself.**
+
+That means:
+
+* If you log **only the tuple_id**, and you ack before finishing:
+
+  * On crash+restart, you know “I owed some work for tuple X”, but you don’t have the **data** to actually do it.
+  * Upstream won’t resend (it saw the ACK).
+  * → That tuple is **lost**. Exactly-once is broken.
+
+So you have two sane design choices:
+
+### Design A: Log full *input* before ACK
+
+When you receive the input:
+
+1. Receive `(tuple_id, key, value)`.
+2. **Log** `(tuple_id, key, value)` durably.
+3. Now it is safe (from a loss perspective) to ACK upstream, because:
+
+   * If you crash, the new task can read this log, get the input data, and process it.
+4. Process the tuple using the logged input.
+5. Log outputs.
+6. Send outputs to next stage.
+
+This matches your intuition:
+
+> “Why not just log the processing output so that next time… it can read the output and just send it?”
+
+You can do it with **inputs instead of outputs**, or with both. Logging inputs before ack guarantees: “If I’ve acked it, I can always reconstruct its effect later.”
+
+### Design B: Don’t ACK until after processing + logging outputs
+
+Alternate approach:
+
+1. Receive `(tuple_id, key, value)`.
+2. Process it.
+3. Log what you did:
+
+   * input id,
+   * outputs (and their payloads).
+4. Send outputs downstream.
+5. **Only now** send ACK upstream.
+
+In this design:
+
+* If you crash before step 5:
+
+  * Upstream has **not** seen an ACK → it will resend.
+  * New task can reprocess the input (since upstream will send it again).
+* If you crash after step 5:
+
+  * You must already have logged enough (input or outputs) to finish/resend; otherwise, same problem.
+
+This design **doesn’t require** logging the full input *if* you’re okay with:
+
+* only ACK’ing after you’ve already fully processed and logged the outputs.
+
+But that’s more strict and can increase end-to-end latency a bit (ACK travels later).
+
+---
+
+## 3. Concrete recommendation for your MP
+
+Given your concerns and to keep implementation straightforward:
+
+* **Don’t use “input → ack → process” — that’s unsafe.**
+* Use an order like:
+
+```text
+receive input (tuple_id, key, value)
+  ↓
+log input (tuple_id, key, value)  // so you "own" it
+  ↓
+process input, produce outputs
+  ↓
+log outputs (with their tuple_ids + payloads) 
+  ↓
+send outputs downstream
+  ↓
+ACK upstream
+```
+
+And yes, that means:
+
+> **“Should I log the input tuple value as well and not just log the tuple id?”**
+
+✅ **Yes, log the input payload (id + data), not just the id**, if you plan to ACK upstream before you’re totally finished with downstream. That way:
+
+* If you ACK, you’ve taken full responsibility: you have the data locally to either:
+
+  * process it (if you hadn’t yet), or
+  * resend outputs (if you had and just need to replay).
+
+You *could* optimize later (e.g., log outputs only, or delay ACK), but the above is the cleanest and safest mental model:
+
+> **ACK = “I have enough durable information to finish this tuple on my own, even if I crash.”**
