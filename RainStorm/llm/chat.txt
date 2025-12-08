@@ -1,0 +1,1075 @@
+Question: Before writing any code, I want to figure out some details. 1. In order to guarantee exactly-once semantics, what should each worker node be logging in order to be able to restart any failed tasks? 2. How would the task allocation work? How does the leader decide that tasks are equally distributed? How does a task at one stage get to know which task on which machine it needs to send the processed tuple to? How are failed tasks handled and how are updates sent to the worker nodes? Does the worker node check the key of the tuple in order to decide which task to send the data to? For the aggregate task, the key has to be taken into consideration, but what about the rest of the tasks? How will autoscaling be handled? 3. What all will the leader be responsible for?
+Answer: Nice, you’re asking exactly the right questions *before* coding.
+
+I’ll answer in the same numbering.
+
+---
+
+## 1. What each worker / task should log for exactly-once
+
+From the spec, each **task** has an append-only log in HyDFS that lets it reconstruct which tuples it has processed and which have been acknowledged by the next stage, and a restarted task must reuse the same identity and log. 
+
+So think “per-task durable message log”, not just debug logs.
+
+### a) Tuple IDs
+
+First, define a globally unique tuple ID used across all stages:
+
+* `tuple_id = (stage_id, task_id, local_seq_no)`
+
+  * `stage_id`: 0..Nstages (source can be stage 0)
+  * `task_id`: 0..(num_tasks_in_stage-1)
+  * `local_seq_no`: monotonically increasing per task
+
+You include this `tuple_id` in every message between stages so receivers can detect duplicates.
+
+### b) What each task logs
+
+For each *logical task* (including the source “stage”), its log should record four kinds of events:
+
+1. **Input processed (for dedup + replay):**
+   When a task finishes processing an input tuple:
+
+   * `IN_PROCESSED <in_tuple_id> <sender_task_id>`
+   * Optionally: original key and value if helpful for debugging or replay sanity checks.
+
+2. **Outgoing tuple sent:**
+   For each outgoing tuple(s) produced by processing an input:
+
+   * `OUT_SENT <out_tuple_id> <dest_stage_id> <dest_task_id> <in_tuple_id>`
+   * The link back to `<in_tuple_id>` is helpful but not strictly required.
+
+3. **Outgoing tuple acknowledged by next stage:**
+   When you receive an ACK from the downstream task:
+
+   * `OUT_ACKED <out_tuple_id> <dest_stage_id> <dest_task_id>`
+
+4. **(For aggregation tasks) State updates:**
+   Even though the spec says you won’t *fail* aggregation tasks, they still need to filter duplicates. 
+   At minimum they should log:
+
+   * `AGG_UPDATE <key> <new_aggregate_value_or_delta>`
+   * `IN_PROCESSED <in_tuple_id> <sender_task_id>` as above, so they can ignore duplicate inputs.
+
+You can batch these (e.g., flush every N records) to reduce HyDFS overhead; the spec explicitly allows batching. 
+
+### c) What happens on restart
+
+When the leader restarts a failed task (with the exact same logical identity — same `stage_id` and `task_id`), the new process:
+
+1. **Replays the log file from HyDFS**:
+
+   * Build an in-memory set `processed_inputs = {in_tuple_id}` from `IN_PROCESSED`.
+   * Build an in-memory set `acked_outputs = {out_tuple_id}` from `OUT_ACKED`.
+   * Optionally a map `out_to_dest = {out_tuple_id -> (dest_stage, dest_task)}` from `OUT_SENT`.
+   * For aggregators, rebuild per-key state from `AGG_UPDATE` records (if you care about restart; not strictly needed per spec but nice).
+
+2. **Avoid reprocessing inputs**:
+
+   * When a tuple arrives from the previous stage, if its `tuple_id` is in `processed_inputs`, the task:
+
+     * **Does not re-run user code**, but
+     * Resends any corresponding `OUT_SENT` tuples that are not in `acked_outputs` (or just re-ACKs upstream if all outputs already acked).
+
+3. **Resend unacked outputs**:
+
+   * Iterate over `OUT_SENT` entries; for any `out_tuple_id` not in `acked_outputs`, re-send to the downstream task.
+   * Downstream tasks will see the same `tuple_id` again, detect it as a duplicate, drop it, but re-ACK.
+
+This is enough to achieve “exactly-once” (logically) in the presence of failures.
+
+Workers will also have **debug logs** (via MP1) that log events like “starting task X”, “restarting task Y”, etc., but those are not part of the correctness story, just debugging.
+
+---
+
+## 2. Task allocation, routing, failures, keys, autoscaling
+
+I’ll break this into subparts.
+
+### 2.a. How task allocation works & “equal” distribution
+
+You have:
+
+* `N` machines.
+* `Nstages` stages.
+* `T_s` tasks per stage `s` (initially all equal to `Ntasks_per_stage`, then autoscale may change some).
+
+The **leader** owns the global mapping:
+
+* `task_id = (stage_id, index)`, where `index ∈ [0, T_s-1]`
+* `task_location[stage_id][index] = worker_node_id`
+
+A simple and sufficient allocation rule:
+
+* Enumerate all tasks in some deterministic order (e.g., by stage, then index),
+* Assign them to workers in **round-robin** or by filling each worker up until `ceil(total_tasks / N)` so that:
+
+  * each worker gets either `⌊total/N⌋` or `⌈total/N⌉` tasks.
+
+That makes “equal distribution” mean: difference in #tasks per worker ≤ 1.
+
+The leader pushes this mapping to all workers so that each worker knows:
+
+* which tasks it owns,
+* where every other task (by `(stage_id, task_index)`) lives.
+
+### 2.b. How a task knows where to send a processed tuple
+
+Between stage `s` and stage `s+1`, the spec says:
+
+> “The stream between two stages is partitioned by a key… You could use hash partitioning on the key modulo the number of tasks in the next stage. Each key must be assigned to exactly one task in a stage.” 
+
+So **every sender task uses the key to route**, regardless of operator type:
+
+1. Each tuple has a **key** and a **value**.
+2. Sender task in stage `s` computes:
+
+   * `dest_task_index = hash(key) mod T_{s+1}`
+3. It then looks up:
+
+   * `dest_worker = task_location[s+1][dest_task_index]`
+4. And sends the tuple (with `tuple_id`, key, value) to that worker.
+
+So:
+
+* The leader decides `T_{s+1}` and the mapping from indices to workers.
+* Workers use a fixed **hash(key)** + this mapping to decide where to send tuples.
+
+### 2.c. Keys: aggregate vs other operators
+
+> “Note that this type of operator [AggregateByKey] must remember the state across invocations.” 
+
+* **AggregateByKey stage**:
+
+  * Needs all tuples with the same key to go to the **same task**.
+  * So key-based hash partitioning is essential to correctness.
+
+* **Filter and Transform stages**:
+
+  * These are stateless, so they *don’t logically need* key-aware routing for correctness.
+  * But the framework spec still talks in terms of “key partitioning” between stages, so it’s simplest to **always use key-based hashing** for all stages.
+  * They may ignore the key in the user code, but the runtime still uses it for partitioning.
+
+So to answer your direct question:
+
+> Does the worker node check the key of the tuple in order to decide which task to send the data to?
+
+Yes — for routing **to the next stage**, every worker checks the tuple’s key and uses `hash(key) mod num_tasks_in_next_stage` to choose `(stage, task_index)`.
+
+### 2.d. Handling failed tasks and distributing updates
+
+Failures in the MP are triggered by “killing a specific task of a stage” (not HyDFS). 
+
+**Detection:**
+
+* Use MP2’s failure detector / heartbeats between the leader and worker processes.
+* Each worker can also send periodic “I’m alive + task list” updates to the leader.
+
+**On task failure:**
+
+1. The leader decides that a given logical task `(stage_id, task_index)` is dead.
+2. It chooses some (possibly different) worker to host the **same logical task id**.
+3. It tells that worker:
+
+   * “Start task `(stage_id, task_index)` with operator X, args Y, log path Z.”
+4. The new task replays its log as in §1c.
+
+**Updating routing info:**
+
+* The leader maintains a versioned routing table: `version_k: task_location`.
+* When it moves a task, it increments the version and **broadcasts** the new mapping to all workers.
+* Workers switch from `version_k` to `version_{k+1}` atomically (e.g., after they receive the full table).
+
+**What about messages in flight / resends?**
+
+* Senders keep resending unacked tuples.
+* Once they switch to the new mapping, they’ll send resends to the new worker hosting `(stage_id, task_index)`.
+* The restarted task:
+
+  * Replays log, knows which inputs it already processed → drops duplicates but ACKs them.
+  * Re-sends any outputs that weren’t ACKed by downstream.
+
+This ties together the logging and failure handling to maintain exactly-once.
+
+### 2.e. Autoscaling
+
+Spec recap:
+
+* Autoscaling is **enabled** only when `autoscale_enabled = true`.
+* Exactly-once is **disabled** in that mode; only at-least-once (no drops) is required. 
+* No failures are injected during runs with autoscaling turned on. 
+* A central ResourceManager (RM) on the leader can monitor per-task loads and scale stages (not including a stateful aggregate stage, which you can skip). 
+
+**Measuring load:**
+
+* Each task periodically reports:
+
+  * `tuples_received_since_last_report` and a timestamp.
+* RM aggregates per-stage input rate:
+
+  * `stage_input_rate = sum(task_i_rate)` (tuples/sec).
+* Average per-task rate:
+
+  * `avg_rate = stage_input_rate / T_s`.
+
+**Scaling rules (per stage s):**
+
+* If `avg_rate < LW` → scale **down** by 1 task.
+* If `avg_rate > HW` → scale **up** by 1 task.
+* Do this within N seconds of crossing a watermark (as required by spec).
+
+**Scale-out (add 1 task):**
+
+1. Leader creates new logical task `(s, T_s)` and assigns it to some worker.
+2. Updates `T_s ← T_s + 1` and routing table version.
+3. Broadcasts updated table to all tasks in stages `s-1` and `s` (and possibly `s+1`).
+4. From then on, senders use `hash(key) mod T_s` (the new number).
+
+   * Some keys will now map to the new task; others stay where they are.
+5. At-least-once is preserved because:
+
+   * Messages may be resent and duplicated, but not dropped.
+
+**Scale-in (remove 1 task):**
+
+We have to avoid dropping tuples, but we can allow duplicates.
+
+One simple, reasonably correct approach is:
+
+1. Pick a task index to remove, say `k = T_s-1`.
+2. Mark this logical task as **draining**:
+
+   * The leader updates the routing rules in two phases:
+
+     1. **Phase 1 (drain):**
+
+        * Upstream tasks still route existing keys using old `T_s`, so no new keys start using task k.
+        * Or, simpler: upstream tasks start routing using `T_s-1` directly (so new tuples will go elsewhere), but the draining task stays alive long enough to process whatever is already in its input queue.
+     2. The draining task finishes processing whatever it has and forwards outputs normally.
+3. When the leader decides the backlog is “small enough” or the draining task reports no pending work, it:
+
+   * Stops the draining task process.
+   * Finalizes `T_s ← T_s-1`, and routing table is now stable.
+
+Because no failures are injected during autoscaling runs, and we don’t need exactly-once, it’s OK if some tuples get routed twice during a scale-in/out window, but we must **not lose tuples**.
+
+---
+
+## 3. What the leader is responsible for
+
+From the spec:
+
+> “The leader is responsible for all critical functionalities, including receiving commands, scheduling tasks, determining the hash partition functions, and handling failures of the workers. In short, any coordination activity is done by the leader.” 
+
+Putting that into a concrete list:
+
+1. **Cluster & membership management**
+
+   * Talk to MP2 failure detector to know which worker VMs are alive.
+   * Maintain a list of worker nodes and their statuses.
+
+2. **Job configuration & topology**
+
+   * Parse the RainStorm command line:
+
+     * `Nstages`, `Ntasks_per_stage`, `op*_exe`, `op*_args`, HyDFS paths, `exactly_once`, `autoscale_enabled`, `INPUT_RATE`, `LW`, `HW`. 
+   * Build the logical graph:
+
+     * Stages, operators, number of tasks per stage.
+   * Choose the hash partition function (e.g., `hash(key)` choice; but all tasks just use that function and `mod T_s`).
+
+3. **Task scheduling & placement**
+
+   * Create logical tasks `(stage_id, task_index)`.
+   * Assign tasks to workers to balance load (as in §2a).
+   * Start tasks on workers:
+
+     * Send them operator binary, args, stage/task id, log file identity, and routing table.
+
+4. **Routing metadata & updates**
+
+   * Maintain the global mapping:
+
+     * `task_location[stage][task] → worker`.
+   * Distribute a versioned routing table to all workers.
+   * Update and broadcast this mapping on:
+
+     * Worker join/leave.
+     * Task failure/restart.
+     * Autoscaling (add/remove task).
+
+5. **Exactly-once coordination (at a coarse level)**
+
+   * Not per-tuple, but:
+
+     * Decide timeouts for when a task is “stuck” or unresponsive.
+     * Restart tasks as needed, ensuring they reuse their logical identity and log.
+   * Ensure the source stage is aware of which tuples have been acked by the first stage (via its own log and acks), and that restarts preserve that.
+
+6. **Autoscaling (when enabled)**
+
+   * Run the ResourceManager module:
+
+     * Collect per-task throughput stats.
+     * Compute per-stage input rates and `avg_rate`.
+     * Decide when to scale up/down each non-aggregate stage.
+   * Create/destroy tasks accordingly and update routing.
+
+7. **Global logging & monitoring**
+
+   * Log (via MP1) events like:
+
+     * Start/end of the entire run.
+     * Start/end of each task.
+     * Task restarts after failure.
+     * Autoscale-triggered start/stop of tasks. 
+   * These logs are for observability, distinct from the per-task exactly-once logs in HyDFS.
+
+---
+
+If you’d like, next step we can sketch a concrete message format between leader ↔ workers and between tasks (what’s inside an inter-stage message, what an ACK looks like, etc.), and maybe a small sequence diagram for “task restart” and for “scale-out of a stage”.
+
+Question: What if my input tuple results in 5 output tuples. E.g. performing split on a sentence
+Answer: Totally fine case — the ID scheme still works, you just treat each output as its own tuple.
+
+### How IDs work when 1 input → many outputs
+
+Recall the ID I suggested:
+
+> `tuple_id = (stage_id, task_id, local_seq_no)`
+
+The key detail is: **`local_seq_no` is per-output**, not per-input.
+
+So if one input tuple (say, a sentence) produces 5 output tuples (words), you do something like:
+
+* Input tuple:
+
+  * `in_id = (stage=1, task=3, local_seq_no=100)`  ← this is the sentence
+* While processing it, you emit 5 outputs:
+
+  * `out_id_1 = (1, 3, 101)`
+  * `out_id_2 = (1, 3, 102)`
+  * `out_id_3 = (1, 3, 103)`
+  * `out_id_4 = (1, 3, 104)`
+  * `out_id_5 = (1, 3, 105)`
+* `local_seq_no` just keeps incrementing every time this task emits *any* output tuple, regardless of which input it came from.
+
+### What gets logged
+
+For that input sentence:
+
+1. When you finish processing it:
+
+   * `IN_PROCESSED <in_id> <sender_task_id>`
+
+2. For each of the 5 outputs, as you send them:
+
+   * `OUT_SENT <out_id_1> <next_stage> <dest_task_1> <in_id>`
+   * `OUT_SENT <out_id_2> <next_stage> <dest_task_2> <in_id>`
+   * ...
+   * `OUT_SENT <out_id_5> <next_stage> <dest_task_5> <in_id>`
+
+3. As downstream tasks ACK each of those:
+
+   * `OUT_ACKED <out_id_1> <next_stage> <dest_task_1>`
+   * …
+   * `OUT_ACKED <out_id_5> <next_stage> <dest_task_5>`
+
+That `<in_id>` backpointer in `OUT_SENT` is exactly so you can, if you want, reconstruct “these 5 outputs came from this input”, but the ID for each output is still unique and independent.
+
+### What happens on restart
+
+When the task is restarted and replays its log:
+
+* It rebuilds:
+
+  * `processed_inputs = { in_id }`
+  * `acked_outputs = { out_id_i that have OUT_ACKED }`
+  * optionally `out_to_dest[out_id]` from `OUT_SENT`.
+
+So if the same input sentence arrives again (because the previous stage is resending):
+
+* It sees `in_id ∈ processed_inputs` → **does not re-run split**.
+* It looks up which outputs were sent for that input (via the log) and:
+
+  * re-sends any `OUT_SENT` that are **not** in `acked_outputs`,
+  * or just re-sends all 5 and lets downstream dedup by `tuple_id`.
+
+Downstream tasks do dedup exactly the same way: if they’ve already logged `IN_PROCESSED` for a given `out_id`, they drop it but still ACK it.
+
+---
+
+So short answer: for a split operator, you:
+
+* assign **five distinct `tuple_id`s** (same stage/task, different `local_seq_no`);
+* log five `OUT_SENT`/`OUT_ACKED` entries plus one `IN_PROCESSED` for the input;
+* on restart, you use the log to know exactly which outputs you owe to downstream, independent of how many there were.
+
+Question: When the leader restarts a failed task (with the exact same logical identity — same stage_id and task_id), the new process:
+
+Replays the log file from HyDFS:
+
+Build an in-memory set processed_inputs = {in_tuple_id} from IN_PROCESSED.
+
+Build an in-memory set acked_outputs = {out_tuple_id} from OUT_ACKED.
+
+Optionally a map out_to_dest = {out_tuple_id -> (dest_stage, dest_task)} from OUT_SENT.
+
+For aggregators, rebuild per-key state from AGG_UPDATE records (if you care about restart; not strictly needed per spec but nice).
+
+What does this achieve?
+
+I was thinking that each node just logs what it received as input, what it sent as output and whether it got an ack for the output that it sent. If let's say a task failed before it could send and log its output, then when the task comes up again, it could read this log file, see that for a particular key, there is an input but no output and ack and hence replay that key. Same for ack, if there isn't an ack against a particular key, it just sends that key to the next node again
+
+Answer: Good question — you’re basically at the heart of “what *exactly* does the log buy us beyond just ‘inputs/outputs/acks’?”
+
+Short version: what I described and what you’re describing are the **same idea**, but you want to do it **per-tuple (with a unique ID)**, not per-key, and you need to be careful about *when* you log vs send. That’s what turns your intuition into a real exactly-once guarantee.
+
+Let me unpack it.
+
+---
+
+## 1. What replaying the log actually achieves
+
+The spec says each stage must track:
+
+* which tuples it has processed, and
+* which tuples have been processed by the next stage,
+
+and that this tracking must be persisted in an append-only HyDFS log and replayed on restart. 
+
+Replaying that log at restart gives the task two critical pieces of state:
+
+1. **A “seen/processed” set for inputs**
+
+   * From `IN_PROCESSED` entries (or equivalently, “I’ve processed tuple X and sent outputs”), you know:
+
+     * *which input tuples you already ran the user function on*.
+   * So when upstream resends (because it didn’t get an ACK in time), you can:
+
+     * **detect duplicates** and **not re-run the user op**, but still ACK them.
+
+2. **A “which outputs still need to be delivered” set**
+
+   * From `OUT_SENT` minus `OUT_ACKED`, you know:
+
+     * *which outputs you owe to the next stage but haven’t seen an ACK for yet*.
+   * After restart, you can **re-send exactly those outputs**, with the **same tuple IDs**, until downstream ACKs them.
+
+Together, that gives you:
+
+* **At-most-once processing per stage**: you never run the user code twice for the same input tuple, because you see `IN_PROCESSED` in the log.
+* **At-least-once delivery to the next stage**: every output you *logged* as sent will be re-sent until you observe `OUT_ACKED`.
+
+Plus, the duplicate filtering the spec requires on the *receiver* side (based on unique tuple IDs) prevents double-processing in downstream stages. 
+
+So those in-memory sets after replay are just the runtime representation of:
+
+* “What inputs are already done?”
+* “What outputs still need to be pushed to the next stage?”
+
+---
+
+## 2. How that relates to your idea
+
+You said:
+
+> each node just logs what it received as input, what it sent as output and whether it got an ack for the output that it sent. If let's say a task failed before it could send and log its output, then when the task comes up again, it could read this log file, see that for a particular key, there is an input but no output and ack and hence replay that key. Same for ack, if there isn't an ack against a particular key, it just sends that key to the next node again
+
+This is basically correct **if we fix two things**:
+
+1. Use **tuple IDs**, not “key”, as the unit you track.
+2. Be strict about **log-before-send** ordering.
+
+### 2.1 Per-tuple vs per-key
+
+The MP’s “key” is the partitioning/grouping key (e.g., `file:linenumber` or `line`), and the same key can appear many times. 
+
+Exactly-once requirement is:
+
+> “each input tuple is processed exactly once by each stage.” 
+
+So you want:
+
+* `log: (input_tuple_id, output_tuple_ids, acks)`
+
+not:
+
+* `log: (key, ... )`
+
+Because if you log per key, and the same key appears in 100 tuples, then:
+
+* crashing halfway and “replaying by key” will either:
+
+  * re-run only once and silently lose some tuples, or
+  * re-run and over-apply your computation to some tuples.
+
+So your idea is right if we reinterpret “for a particular key” as “for a particular **tuple_id**”.
+
+### 2.2 Ordering: log → send → ack
+
+To actually get exactly-once, you need this *ordering*:
+
+1. **Receive input tuple**.
+2. Run user function → compute outputs in memory.
+3. **Append to log**:
+
+   * Mark this input as processed, and
+   * Record all outputs you are about to send (`OUT_SENT`).
+4. Flush/commit the log (or batch).
+5. **Send outputs** to next stage.
+6. As you get ACKs, append `OUT_ACKED` for each output to the log.
+
+Why this matters:
+
+* If you **ever send an output that you haven’t logged**, you can get into this bad case:
+
+  * Task sends output O to next stage.
+  * Task crashes **before** logging that it sent O.
+  * Next stage processes O.
+  * After restart, you replay log and see no record of O.
+  * You reprocess the input and generate a *new* output O’ with a different tuple ID.
+  * Next stage sees O and O’ as two distinct tuples and processes both → **not exactly-once**.
+
+By insisting on “log-before-send”, you guarantee:
+
+* *Every* output that might have been seen by the next stage has a durable `OUT_SENT` entry.
+* After restart, you always re-send **the same tuple IDs** for those outputs, so downstream can dedup using its own “seen input tuples” log. 
+
+Now, your logic:
+
+> if there is an input but no output and ack → replay that input
+> if there is an output but no ack → resend that output
+
+is exactly what the replayed sets implement, just with more explicit names:
+
+* “input but no output+ack” ≈ input tuple **not marked processed** in log → re-run user code.
+* “output but no ack” ≈ output ID ∈ `OUT_SENT` but ∉ `OUT_ACKED` → resend same output tuple.
+
+---
+
+## 3. So what *should* the task log?
+
+Combining your idea and the spec’s wording:
+
+> “each stage must track which tuples it has processed and which tuples have been processed by the next stage… each task maintains this tracking in its own append-only log file in HyDFS… A restarted task can replay its log file to figure out which input tuples it has processed (and ack’ed), and which output tuples have been ack’ed by the next stage.” 
+
+A clean design is:
+
+For each **tuple_id**:
+
+1. **Input processed record** (your “input log”):
+
+   * `IN_PROCESSED <in_tuple_id> <sender_stage, sender_task>`
+2. **Outputs sent** (your “output log”):
+
+   * `OUT_SENT <out_tuple_id> <in_tuple_id> <dest_stage> <dest_task>`
+3. **Outputs acked** (your “ack log”):
+
+   * `OUT_ACKED <out_tuple_id>`
+
+Then:
+
+* On restart:
+
+  * Build:
+
+    * `processed_inputs = {in_tuple_id}` from `IN_PROCESSED`
+    * `acked_outputs = {out_tuple_id}` from `OUT_ACKED`
+  * When a new input arrives:
+
+    * if `in_tuple_id ∈ processed_inputs` → treat as duplicate, don’t re-run op, but ACK upstream.
+    * else:
+
+      * run op, log IN_PROCESSED + OUT_SENT, send outputs.
+  * Periodically:
+
+    * for any `out_tuple_id` in `OUT_SENT` but not in `OUT_ACKED`, resend with the **same tuple_id**.
+
+That is basically your approach plus:
+
+* per-tuple IDs instead of per-key, and
+* the log-before-send ordering to avoid phantom outputs.
+
+---
+
+## 4. Mental model summary
+
+You can think of the per-task HyDFS log as a **mini transactional journal**:
+
+* “Here is every input I have *committed* to having processed.”
+* “Here is every output I have *committed* to having produced.”
+* “Here are the outputs I know the next stage has *committed* to having processed.”
+
+Replaying that journal after a crash puts the task into a consistent state where it can:
+
+* **avoid re-running user code** for tuples it has already processed, and
+* **finish delivering exactly the outputs it previously committed to**, no more, no less.
+
+Your “input/output/ack” idea is exactly that, as long as you:
+
+* track by **tuple ID**, and
+* be strict about writing the journal before you send anything on the wire.
+
+Question: Can you explain what the difference between key and tuple_id is? What is the tuple_id and key used for? What would be used to identify duplicates, key or tuple_id?
+Answer: Great question, because it’s easy to blur these two in your head.
+
+### 1. What is the **key**?
+
+Think of **key** as *application-level semantics*:
+
+* It comes from your data / operator:
+
+  * For word count: key = `"word"`.
+  * For per-user stats: key = `user_id`.
+* It’s used for:
+
+  1. **Partitioning / routing** between stages:
+
+     * `dest_task_index = hash(key) mod num_tasks_in_next_stage`
+  2. **Grouping / aggregation**:
+
+     * An `AggregateByKey` operator stores state per key (e.g., `count[key] += 1`).
+
+Important:
+The **same key** can (and will) appear in *many* different tuples. Those are **not duplicates**—they’re just different events with the same key.
+
+---
+
+### 2. What is the **tuple_id**?
+
+The **tuple_id** is a *framework-level unique identifier* for each *individual* tuple instance in the pipeline.
+
+* You can define it as something like:
+
+  * `tuple_id = (stage_id, task_id, local_seq_no)`
+* Every time a task emits a new tuple, it generates a *new* `tuple_id`.
+* `tuple_id` is used for:
+
+  1. **Logging**: what inputs were processed, what outputs were sent, what was ACKed.
+  2. **Duplicate detection** after failures:
+
+     * “Have I already processed this exact tuple before?”
+  3. **Resend logic**:
+
+     * After restart, you can resend the *same* `tuple_id` so downstream knows it’s a replay, not a new event.
+
+So: key is about *what* the data means; tuple_id is about *which specific instance* this message is.
+
+---
+
+### 3. What is used to identify duplicates: **key or tuple_id?**
+
+**Always `tuple_id`, never `key`.**
+
+Why **not** key?
+
+* Suppose the stream has two real events:
+
+  * (`key="hello"`, value=1)  at time t1
+  * (`key="hello"`, value=1)  at time t2
+* These are **two different tuples** with the same key.
+* Using key to detect duplicates would wrongly treat the second one as a duplicate and drop it → incorrect.
+
+Why `tuple_id` works:
+
+* The two tuples get different IDs, e.g.:
+
+  * t1 → `tuple_id = (stage=0, task=0, seq=10)`
+  * t2 → `tuple_id = (stage=0, task=0, seq=11)`
+* If a failure causes t1 to be resent, it comes again with the *same* ID `(0,0,10)`:
+
+  * The downstream task has logged “I already processed tuple (0,0,10)”, so it knows this is a **duplicate** and can:
+
+    * skip re-running user code, but
+    * still send an ACK.
+* It will still process `(0,0,11)` normally, because that’s a *different* tuple_id.
+
+So in summary:
+
+* **Key**
+
+  * Used for: routing (hash partition), grouping, aggregation.
+  * Not unique; same key can appear many times.
+* **tuple_id**
+
+  * Used for: logging, failure recovery, duplicate detection, and resend correctness.
+  * Unique per tuple instance.
+
+When you think “exactly-once / dedup”, your mental hook should always be: **tuple_id**, not key.
+
+Question: You mention that we should only log the tuple id's for the inputs and outputs and not the actual data that they contain. In such a case where lets say a task received a tuple, processed it and then sent it out but never received an ack for it, does it recalculate the data it needs to send? What if the task crashed after receiving the tuple but before sending it out? Why not just log the processing output so that next time when the task comes up it can read the output and just send it without having to recompute it again
+Answer: Nice catch — you’re poking exactly at the subtle part I hand-waved a bit before. Let’s straighten this out.
+
+I’ll answer three things:
+
+1. What happens in the two crash scenarios you described.
+2. Whether the task recomputes or reuses stored output.
+3. Why you might *not* want to log full outputs, and what a reasonable design for MP4 looks like.
+
+---
+
+## 1. Two crash scenarios
+
+Let’s use a concrete tuple:
+
+* Input tuple: `(tuple_id = X, key = k, value = v)`
+
+### Case A: task crashes after **receiving** the input but **before logging or sending** anything
+
+Timeline:
+
+1. Task receives tuple X.
+2. (Crashes) — *no* log entry yet.
+
+Effects:
+
+* There is **no record** of X in this task’s HyDFS log.
+* The previous stage never got an ACK, so it will eventually **re-send X**.
+
+On restart:
+
+* Task replays its log, doesn’t see X, so it treats X as **new** and processes it normally.
+* This is fine: X was never “committed” anywhere.
+
+No conflict here, regardless of whether you log outputs or not, because the tuple never made it into the log or out on the wire.
+
+---
+
+### Case B: task received tuple X, processed it, sent output(s), but crashed before getting an ACK back from the next stage
+
+Here’s where the design choice matters.
+
+Say the task:
+
+1. Receives X.
+2. Runs the operator to produce output Y.
+3. Logs something.
+4. Sends Y to the next stage.
+5. Crashes before seeing an ACK.
+
+Now:
+
+* The previous stage didn’t get an ACK for X → it will **re-send X**.
+* The next stage might or might not have seen Y (maybe it processed Y, maybe Y was in flight).
+
+On restart, you replay the log. Two possibilities depending on what you logged.
+
+---
+
+## 2. Two main designs: *log only IDs* vs *log full outputs*
+
+### Design 1: log *only IDs* (what I initially described)
+
+You log:
+
+* `IN_PROCESSED X`
+* maybe `OUT_SENT Y` and `OUT_ACKED Y`, but **without** storing the actual data of Y.
+
+After restart:
+
+* You rebuild sets:
+
+  * `processed_inputs = {X,…}`
+  * `unacked_outputs = {Y,…}` (those in OUT_SENT but not in OUT_ACKED)
+* Upstream re-sends X (because it never got an ACK).
+* You see X ∈ `processed_inputs` and know: “I have already processed this input at least once.”
+
+Now you have a choice:
+
+* **Option 1 (recompute):**
+  You *do* run the user function again on X to regenerate Y and re-send it.
+
+  * The logic is:
+
+    * “I know X is an already-seen input tuple, but I also know I have an unacked output Y for it, so I need to send Y again. I don’t have Y stored, so I recompute it.”
+  * This is totally acceptable as long as:
+
+    * The operator is **deterministic and side-effect-free**.
+    * You reuse the same `out_tuple_id` for Y (or you let downstream dedup using its own tuple IDs if it attaches them).
+
+* **Option 2 (don’t recompute):**
+  You’d like to just resend Y without re-running the operator — but you *can’t* because you don’t know Y’s content; you only know its ID.
+
+So: if you **only log IDs**, then yes, in the “processed but unacked” case you end up **recomputing** the output on restart.
+
+That’s not wrong; it just means:
+
+* Exactly-once is about **observable effects** (what tuples each stage considers successfully processed), not about “the user function literally ran once and only once”.
+
+The log gives you enough to avoid *double-counting* or *double-emitting* logically; it doesn’t prevent the function from being executed more than once in a crash scenario.
+
+---
+
+### Design 2: log the *full output tuples* (what you’re suggesting)
+
+Instead of just logging IDs, you log:
+
+* For inputs:
+
+  * `IN_PROCESSED X`
+* For outputs:
+
+  * `OUT_SENT <out_tuple_id> <dest_stage> <dest_task> <payload_of_Y>`
+* For ACKs:
+
+  * `OUT_ACKED <out_tuple_id>`
+
+On restart:
+
+* You rebuild:
+
+  * `processed_inputs`
+  * `unacked_outputs`, but this time you also have the **full data** for each unacked output.
+
+Now, when upstream re-sends X:
+
+* You see that X ∈ `processed_inputs` and:
+
+  * You **don’t re-run the user operator**.
+  * You pull Y and its payload directly from your log (from `OUT_SENT`) and re-send it to the next stage.
+* For outputs that were already ACKed, you send nothing.
+* For outputs that were logged but not ACKed, you resend them as-is.
+
+This has two nice properties:
+
+1. You truly don’t re-execute user code for inputs that were “committed” (logged).
+2. You can exactly reconstruct and re-send outputs without recomputation.
+
+The **cost** is:
+
+* Logs are now much bigger (they contain full tuple payloads).
+* More HyDFS I/O per tuple (write the payload) → more latency / lower throughput.
+* Potentially more complex log-compaction logic if you want to keep logs from growing forever.
+
+But conceptually, what you’re proposing is perfectly valid and actually **simpler to reason about**.
+
+---
+
+## 3. So which is “better” here?
+
+For this MP, both designs are defensible; the trade-off is:
+
+* **Log IDs only + recompute if needed**
+
+  * Pros:
+
+    * Smaller logs, less I/O.
+    * Simpler log format.
+  * Cons:
+
+    * You may re-run user operators multiple times for the same input after failures (though downstream dedup ensures outputs are still exactly-once).
+    * You must be careful that recomputation is deterministic, or accept that bit-level equality of outputs isn’t required, only logical equality.
+
+* **Log full outputs (your idea)**
+
+  * Pros:
+
+    * Very clean failure story: if it’s in the log, you never need to recompute it.
+    * “Exactly-once processing” feels more literal — the user code doesn’t re-run for committed inputs.
+  * Cons:
+
+    * Bigger logs, more HyDFS traffic.
+    * Slightly more work to serialize/deserialize tuples to the log.
+
+Given that:
+
+* It’s a teaching project.
+* HyDFS overhead is acceptable.
+* You want a straightforward story for recovery.
+
+Your approach (“log the processing output so next time when the task comes up it can read the output and just send it without having to recompute it”) is totally reasonable and probably the *cleanest* design for your implementation.
+
+You’d still use:
+
+* **tuple_id** for:
+
+  * identifying which inputs and outputs the log is talking about,
+  * deduplicating replays in downstream tasks.
+* **key** for:
+
+  * partitioning between tasks,
+  * aggregation semantics.
+
+And to your direct questions:
+
+> If let's say a task received a tuple, processed it and then sent it out but never received an ack for it, does it recalculate the data it needs to send?
+
+* **If you only log IDs**: yes, you’d recompute on restart (or whenever the input is replayed).
+* **If you log full outputs**: no, you’d read the stored output from the log and re-send it.
+
+> What if the task crashed after receiving the tuple but before sending it out?
+
+* There will be no log entry marking the tuple as processed or output as sent → On restart, upstream resends the tuple, and you just process it as if for the first time.
+
+> Why not just log the processing output…?
+
+* You can — and it’s a perfectly valid design. The “why not” is mainly performance (log size and write rate), not correctness. For the MP, if you’re okay with the overhead, logging outputs is a great way to simplify your recovery logic.
+
+Question: when a task receives an input what should order of events be?
+
+Should it be input -> ack -> start processing
+
+or
+
+input -> start processing -> finish processing -> log o/p -> ack
+
+Also, should I log the input tuple value as well and not just log the tuple id? Because in the case where a task received a tuple and acks it and then starts processing it but fails in between, then when a new task comes up, although it will have the input tuple_id, it wont actually have the data it needs to operate on and the upstream task wont send the tuple again either because it already received an ack for it
+
+Answer: Good instincts here — you’ve sniffed out a real “gotcha” in the protocol.
+
+Let’s separate two things:
+
+* **Order of events** (receive, process, log, ack, send)
+* **What to log** (just IDs vs full tuples)
+
+---
+
+## 1. Which order is correct?
+
+You suggested two options:
+
+1. `input -> ack -> start processing`
+2. `input -> start processing -> finish processing -> log o/p -> ack`
+
+**Option 1 (ack first) is unsafe** for exactly the reason you described:
+
+> task received a tuple, acks it, then crashes before/while processing → upstream thinks it’s done and never resends, but the new task has no data
+
+So **do NOT ack first**.
+
+The safe constraints are:
+
+* **Never send an ACK upstream until you have a *durable* record that lets you finish the work even if you crash.**
+* **Never send outputs downstream that you couldn’t reconstruct after a crash.**
+
+That leads to a safe ordering like:
+
+```text
+receive input
+  ↓
+process input (run user operator)
+  ↓
+log: input + outputs (durably, in HyDFS)
+  ↓
+send outputs to next stage
+  ↓
+send ACK back to previous stage
+```
+
+Key points:
+
+* **Process before log** so you know what outputs you produced and can log them too.
+* **Log before sending outputs** so you can resend them on restart.
+* **Ack only after the log is flushed** so, if you’ve acked, you *must* have enough in your log to finish the job even if upstream never resends.
+
+You *can* tweak the exact positions of “send outputs” and “ack upstream” a bit, but the hard rules are:
+
+* `log` must happen **before** `ack upstream`.
+* `log` must happen **before** `send outputs`.
+
+---
+
+## 2. Should you log the input *value* or just the tuple_id?
+
+Now to your scenario:
+
+> task received a tuple and acks it and then starts processing it but fails in between… when a new task comes up… upstream task won’t send the tuple again either because it already received an ack…
+
+Yup — if you *ever* want to ack before you’ve fully finished processing and sending outputs, you must have **enough logged state to take over responsibility for that tuple yourself.**
+
+That means:
+
+* If you log **only the tuple_id**, and you ack before finishing:
+
+  * On crash+restart, you know “I owed some work for tuple X”, but you don’t have the **data** to actually do it.
+  * Upstream won’t resend (it saw the ACK).
+  * → That tuple is **lost**. Exactly-once is broken.
+
+So you have two sane design choices:
+
+### Design A: Log full *input* before ACK
+
+When you receive the input:
+
+1. Receive `(tuple_id, key, value)`.
+2. **Log** `(tuple_id, key, value)` durably.
+3. Now it is safe (from a loss perspective) to ACK upstream, because:
+
+   * If you crash, the new task can read this log, get the input data, and process it.
+4. Process the tuple using the logged input.
+5. Log outputs.
+6. Send outputs to next stage.
+
+This matches your intuition:
+
+> “Why not just log the processing output so that next time… it can read the output and just send it?”
+
+You can do it with **inputs instead of outputs**, or with both. Logging inputs before ack guarantees: “If I’ve acked it, I can always reconstruct its effect later.”
+
+### Design B: Don’t ACK until after processing + logging outputs
+
+Alternate approach:
+
+1. Receive `(tuple_id, key, value)`.
+2. Process it.
+3. Log what you did:
+
+   * input id,
+   * outputs (and their payloads).
+4. Send outputs downstream.
+5. **Only now** send ACK upstream.
+
+In this design:
+
+* If you crash before step 5:
+
+  * Upstream has **not** seen an ACK → it will resend.
+  * New task can reprocess the input (since upstream will send it again).
+* If you crash after step 5:
+
+  * You must already have logged enough (input or outputs) to finish/resend; otherwise, same problem.
+
+This design **doesn’t require** logging the full input *if* you’re okay with:
+
+* only ACK’ing after you’ve already fully processed and logged the outputs.
+
+But that’s more strict and can increase end-to-end latency a bit (ACK travels later).
+
+---
+
+## 3. Concrete recommendation for your MP
+
+Given your concerns and to keep implementation straightforward:
+
+* **Don’t use “input → ack → process” — that’s unsafe.**
+* Use an order like:
+
+```text
+receive input (tuple_id, key, value)
+  ↓
+log input (tuple_id, key, value)  // so you "own" it
+  ↓
+process input, produce outputs
+  ↓
+log outputs (with their tuple_ids + payloads) 
+  ↓
+send outputs downstream
+  ↓
+ACK upstream
+```
+
+And yes, that means:
+
+> **“Should I log the input tuple value as well and not just log the tuple id?”**
+
+✅ **Yes, log the input payload (id + data), not just the id**, if you plan to ACK upstream before you’re totally finished with downstream. That way:
+
+* If you ACK, you’ve taken full responsibility: you have the data locally to either:
+
+  * process it (if you hadn’t yet), or
+  * resend outputs (if you had and just need to replay).
+
+You *could* optimize later (e.g., log outputs only, or delay ACK), but the above is the cleanest and safest mental model:
+
+> **ACK = “I have enough durable information to finish this tuple on my own, even if I crash.”**
