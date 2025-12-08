@@ -133,6 +133,9 @@ func (tes *TaskExactlyOnceState) Init(
 
 		tes.LastSeqNoProduced = 0 // since no prior records start from 0
 		return
+	} else {
+		log.Printf("[EO] restarted task: loading existing log %s for jobID=%s\n",
+			hyDFSLogFileName, jobID)
 	}
 
 	lines := bytes.Split(content, []byte("\n"))
