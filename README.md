@@ -173,7 +173,7 @@ To get started with rainstorm-g33, follow these steps:
 
 ### Clone the Repository
 ```
-git clone <your-repo-url>
+git clone https://github.com/ritwikgarg/RainStorm.git
 cd rainstorm-g33
 ```
 
